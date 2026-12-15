@@ -9,11 +9,15 @@ import sys
 import threading
 import urllib.parse
 import webbrowser
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import etl
 import sql_agent
+
+WRITE_LOCK = threading.Lock()
 
 HOST = "127.0.0.1"
 PORT = 8780
@@ -31,6 +35,170 @@ def _fetch_view(db_path: Path, view_name: str) -> list[dict[str, Any]]:
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dict[str, Any]:
+    """Добавляет новый заказ через форму CRM в единую SQLite БД (не трогая исходные Excel)."""
+    fio_raw = etl.clean_str(payload.get("fio", ""))
+    phone_raw = etl.clean_str(payload.get("phone", ""))
+    contract_raw = etl.clean_str(payload.get("contract", ""))
+    address_raw = etl.clean_str(payload.get("address", ""))
+    thick_raw = etl.clean_str(payload.get("door_thickness", ""))
+    size_raw = etl.clean_str(payload.get("door_size", ""))
+    ext_raw = etl.clean_str(payload.get("ext_finish", ""))
+    int_raw = etl.clean_str(payload.get("int_finish", ""))
+    locks_raw = etl.clean_str(payload.get("locks_config", ""))
+
+    if not any((fio_raw, phone_raw, contract_raw)):
+        raise ValueError("Укажите хотя бы ФИО, телефон или № договора.")
+
+    ord_date_in = etl.clean_str(payload.get("order_date", "")) or date.today().isoformat()
+    ord_date, _ = etl.parse_date(ord_date_in)
+    if not ord_date:
+        raise ValueError(f"Некорректная дата заказа: {ord_date_in}")
+
+    rdy_date_in = etl.clean_str(payload.get("ready_date", ""))
+    rdy_date, _ = etl.parse_date(rdy_date_in) if rdy_date_in else (None, None)
+
+    amount_rub, amt_err = etl.parse_money(payload.get("amount"))
+    if amount_rub is None or amt_err == "NON_NUMERIC_MONEY" or amount_rub <= 0:
+        raise ValueError("Сумма заказа должна быть положительным числом.")
+
+    prepay_in = payload.get("prepay", 0)
+    if prepay_in is None or etl.clean_str(prepay_in) == "":
+        prepay_rub = 0.0
+    else:
+        prepay_rub, prep_err = etl.parse_money(prepay_in)
+        if prepay_rub is None or prep_err == "NON_NUMERIC_MONEY" or prepay_rub < 0:
+            raise ValueError("Предоплата должна быть числом >= 0.")
+
+    source_year = int(ord_date[:4])
+    order_month = int(ord_date[5:7])
+    contract_norm = etl.normalize_contract(contract_raw)
+    fio_norm = fio_raw.lower()
+    phone_norm, phone_kind, _ = etl.normalize_phone(phone_raw)
+    client_type = etl.detect_client_type(contract_norm, fio_raw)
+    door_series, is_fireproof, has_thermo = etl.normalize_door_series(thick_raw)
+    ext_finish_group = etl.normalize_finish_group(ext_raw, is_internal=False)
+    int_finish_group = etl.normalize_finish_group(int_raw, is_internal=True)
+    lock_brand, has_closer = etl.normalize_lock_brand(locks_raw)
+    delivery_mode, street_norm, district = etl.normalize_street_and_delivery(address_raw)
+
+    lead_days = (date.fromisoformat(rdy_date) - date.fromisoformat(ord_date)).days if rdy_date else None
+    prepay_share = round(100.0 * prepay_rub / amount_rub, 1) if prepay_rub > 0 else None
+
+    if phone_norm and phone_kind in ("mobile", "city_cherepovets"):
+        client_key = f"phone:{phone_norm}"
+    elif fio_norm:
+        client_key = f"fio:{fio_norm}"
+    else:
+        client_key = f"manual:{source_year}:{contract_norm}"
+
+    with WRITE_LOCK:
+        conn = sqlite3.connect(db_path)
+        try:
+            with conn:
+                cur = conn.cursor()
+                next_row = int(
+                    cur.execute(
+                        "SELECT COALESCE(MAX(excel_row), 0) + 1 FROM raw_rows WHERE source_file = 'manual_crm'"
+                    ).fetchone()[0]
+                )
+                order_key = f"{source_year}|manual:{next_row}"
+
+                existing_client = cur.execute(
+                    "SELECT client_id, first_year, last_year, orders_count, items_count, total_spent, client_type "
+                    "FROM clients WHERE client_key = ?",
+                    (client_key,),
+                ).fetchone()
+
+                if existing_client:
+                    cid, fy, ly, oc, ic, spent, old_type = existing_client
+                    new_oc = oc + 1
+                    new_ic = ic + 1
+                    new_spent = round(spent + amount_rub, 2)
+                    new_type = "B2B" if "B2B" in (old_type, client_type) else "B2C"
+                    cur.execute(
+                        """
+                        UPDATE clients
+                        SET first_year = ?, last_year = ?, orders_count = ?, items_count = ?,
+                            total_spent = ?, avg_order_check = ?, client_type = ?
+                        WHERE client_id = ?
+                        """,
+                        (min(fy, source_year), max(ly, source_year), new_oc, new_ic, new_spent, round(new_spent / new_oc, 2), new_type, cid),
+                    )
+                    client_id = int(cid)
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO clients (
+                            client_key, display_name, phone_norm, client_type,
+                            first_year, last_year, orders_count, items_count, total_spent, avg_order_check
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        (client_key, fio_raw or "Не указано", phone_norm, client_type, source_year, source_year, 1, 1, amount_rub, amount_rub),
+                    )
+                    client_id = int(cur.lastrowid)
+
+                cur.execute(
+                    """
+                    INSERT INTO raw_rows (
+                        source_year, source_file, excel_row, row_type, is_exact_duplicate, duplicate_of_row,
+                        order_date, ready_date, order_month, contract_raw, contract_norm,
+                        fio_raw, fio_norm, client_type, address_raw, door_thickness,
+                        phone_raw, phone_norm, phone_kind, door_size, door_price,
+                        ext_finish, int_finish, locks_config,
+                        door_series, is_fireproof, has_thermo,
+                        ext_finish_group, int_finish_group,
+                        lock_brand, has_closer,
+                        delivery_mode, street_norm, district,
+                        amount_rub, prepay_rub, amount_formula, client_key, order_key
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        source_year, "manual_crm", next_row, "order_item", 0, None,
+                        ord_date, rdy_date, order_month, contract_raw, contract_norm,
+                        fio_raw, fio_norm, client_type, address_raw, thick_raw,
+                        phone_raw, phone_norm, phone_kind, size_raw or None, None,
+                        ext_raw, int_raw, locks_raw,
+                        door_series, is_fireproof, has_thermo,
+                        ext_finish_group, int_finish_group,
+                        lock_brand, has_closer,
+                        delivery_mode, street_norm, district,
+                        amount_rub, prepay_rub, None, client_key, order_key,
+                    ),
+                )
+
+                cur.execute(
+                    """
+                    INSERT INTO orders (
+                        order_key, source_year, order_date, ready_date, order_month, lead_time_days,
+                        contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        order_key, source_year, ord_date, rdy_date, order_month, lead_days,
+                        contract_norm, client_id, client_type, 1, amount_rub, prepay_rub, prepay_share,
+                    ),
+                )
+
+                if prepay_rub > amount_rub:
+                    cur.execute(
+                        "INSERT INTO dq_issues (source_year, source_file, excel_row, order_key, issue_code, severity, details) VALUES (?,?,?,?,?,?,?)",
+                        (source_year, "manual_crm", next_row, order_key, "CONTRACT_PREPAY_GT_TOTAL", "error", f"Предоплата ({prepay_rub}) > суммы ({amount_rub})"),
+                    )
+        finally:
+            conn.close()
+
+    return {
+        "ok": True,
+        "order_key": order_key,
+        "client_id": client_id,
+        "client_type": client_type,
+        "district": district,
+        "door_series": door_series,
+        "prepay_share_pct": prepay_share,
+    }
 
 
 def search_clients(query: str, db_path: Path = DB_PATH, limit: int = 50) -> list[dict[str, Any]]:
@@ -101,7 +269,7 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     product_finishes = _fetch_view(db_path, "v_product_finishes")
     product_locks = _fetch_view(db_path, "v_product_locks")
     geo_districts = _fetch_view(db_path, "v_geography_districts")
-    geo_streets = _fetch_view(db_path, "v_geography_streets")[:30]
+    geo_streets = _fetch_view(db_path, "v_geography_streets")[:120]
 
     total_revenue = round(sum(float(r["total_revenue"] or 0) for r in yearly), 2)
     total_orders = sum(int(r["orders_count"] or 0) for r in yearly)
@@ -174,7 +342,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_json({"error": "Маршрут не найден"}, status=404)
 
     def do_POST(self) -> None:
-        if self.path != "/api/ask":
+        if self.path not in ("/api/ask", "/api/orders"):
             self.send_json({"error": "Маршрут не найден"}, status=404)
             return
         try:
@@ -183,6 +351,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             data = json.loads(raw) if raw else {}
         except (ValueError, json.JSONDecodeError):
             self.send_json({"error": "Некорректный JSON"}, status=400)
+            return
+        if self.path == "/api/orders":
+            try:
+                created = create_manual_order(data, db_path=DB_PATH)
+                self.send_json(created, status=201)
+            except ValueError as err:
+                self.send_json({"error": str(err)}, status=400)
             return
         question = str(data.get("question", "")).strip()
         if not question:

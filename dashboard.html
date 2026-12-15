@@ -45,6 +45,8 @@
       border-radius: 9px; padding: 8px 12px; font-size: 14px;
     }
     .bar-chart { width: 100%; height: 240px; display: block; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
     .ask-form { display: flex; gap: 10px; margin-bottom: 12px; }
     .ask-form input { flex: 1; }
     .btn {
@@ -93,9 +95,10 @@
       </div>
       <div class="panel">
         <h2>
-          Помесячная динамика (v_monthly_kpi)
-          <select id="month-year-filter"><option value="all">Все годы</option></select>
+          Помесячная динамика и сезонность (v_monthly_kpi)
+          <select id="month-year-filter"><option value="all">Все годы (сезонность Янв–Дек)</option></select>
         </h2>
+        <svg class="bar-chart" id="monthly-chart" style="margin-bottom:14px;"></svg>
         <div class="table-wrap" id="tbl-monthly"></div>
       </div>
     </section>
@@ -118,6 +121,7 @@
     <section class="view" id="view-product">
       <div class="panel">
         <h2>Серии и толщины дверей (v_product_doors)</h2>
+        <svg class="bar-chart" id="doors-chart" style="height:220px;margin-bottom:14px;"></svg>
         <div class="table-wrap" id="tbl-doors"></div>
       </div>
       <div class="panel">
@@ -133,7 +137,10 @@
         <div class="table-wrap" id="tbl-districts"></div>
       </div>
       <div class="panel">
-        <h2>Топ-30 улиц Череповца с установкой (v_geography_streets)</h2>
+        <h2>
+          Топ улиц Череповца с установкой (v_geography_streets)
+          <select id="district-filter"><option value="all">Все районы</option></select>
+        </h2>
         <div class="table-wrap" id="tbl-streets"></div>
       </div>
     </section>
@@ -145,8 +152,32 @@
           <input id="crm-input" type="text" placeholder="Введите телефон (можно последние 4 цифры), ФИО, улицу или № договора..." required />
           <button class="btn" id="crm-btn" type="submit">Найти</button>
         </form>
-        <div id="crm-status" class="kpi-sub" style="margin-bottom:10px;">Поиск работает строго локально по SQLite БД (2015–2023).</div>
+        <div id="crm-status" class="kpi-sub" style="margin-bottom:10px;">Поиск работает строго локально по SQLite БД (2015–2023+).</div>
         <div class="table-wrap" id="tbl-crm"></div>
+      </div>
+      <div class="panel">
+        <h2>Добавить новый заказ в базу (SQLite SSOT)</h2>
+        <form id="order-form">
+          <div class="form-grid">
+            <label>Дата заказа<input name="order_date" type="date" id="new-order-date" required /></label>
+            <label>Дата готовности<input name="ready_date" type="date" /></label>
+            <label>№ договора / счёта<input name="contract" type="text" placeholder="например 2501 или сч 14" /></label>
+            <label>Ф.И.О. или организация<input name="fio" type="text" placeholder="Иванов И.И. / ООО ..." required /></label>
+            <label>Телефон<input name="phone" type="text" placeholder="+7 921 ..." /></label>
+            <label>Адрес установки<input name="address" type="text" placeholder="ул. Раахе 12 или без установки" /></label>
+            <label>Толщина / серия<input name="door_thickness" type="text" placeholder="д=80 / д=60 прот / д=100 термо" /></label>
+            <label>Размер двери<input name="door_size" type="text" placeholder="960*2050 правая" /></label>
+            <label>Наружная отделка<input name="ext_finish" type="text" placeholder="К-03 RAL 8017" /></label>
+            <label>Внутренняя отделка<input name="int_finish" type="text" placeholder="МДФ / ЛДСП Ольха" /></label>
+            <label>Замки<input name="locks_config" type="text" placeholder="Меттем / Кале / Cisa + доводчик" /></label>
+            <label>Сумма заказа (₽)*<input name="amount" type="number" step="0.01" min="1" placeholder="55000" required /></label>
+            <label>Предоплата (₽)<input name="prepay" type="number" step="0.01" min="0" placeholder="30000" /></label>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <button class="btn" id="order-btn" type="submit">Сохранить заказ в БД</button>
+            <span id="order-status" class="kpi-sub">Исходные Excel-файлы не изменяются; запись идёт только в SQLite.</span>
+          </div>
+        </form>
       </div>
     </section>
 
@@ -353,10 +384,144 @@
       });
     });
 
+    const MONTH_NAMES = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+
+    function renderMonthlyChart(monthly, selectedYear) {
+      const svg = document.getElementById("monthly-chart");
+      const w = 960, h = 225, pad = 34;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      const sums = Array(12).fill(0);
+      monthly.forEach((r) => {
+        if (selectedYear === "all" || String(r.year) === selectedYear) {
+          const m = Number(r.month) - 1;
+          if (m >= 0 && m < 12) sums[m] += Number(r.total_revenue || 0);
+        }
+      });
+      const maxVal = Math.max(...sums, 1);
+      const step = (w - pad * 2) / 12;
+      const ns = "http://www.w3.org/2000/svg";
+      sums.forEach((val, idx) => {
+        const barW = Math.max(20, step - 18);
+        const barH = ((h - 65) * val) / maxVal;
+        const x = pad + idx * step + (step - barW) / 2;
+        const y = h - 30 - barH;
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("x", x); rect.setAttribute("y", y);
+        rect.setAttribute("width", barW); rect.setAttribute("height", barH);
+        rect.setAttribute("rx", 5); rect.setAttribute("fill", selectedYear === "all" ? "#22d3ee" : "#34d399");
+        svg.appendChild(rect);
+
+        if (val > 0) {
+          const lbl = document.createElementNS(ns, "text");
+          lbl.setAttribute("x", x + barW / 2); lbl.setAttribute("y", y - 6);
+          lbl.setAttribute("text-anchor", "middle"); lbl.setAttribute("fill", "#eef2ff"); lbl.setAttribute("font-size", "11");
+          lbl.textContent = val >= 1e6 ? (val / 1e6).toFixed(1) + "M" : Math.round(val / 1e3) + "K";
+          svg.appendChild(lbl);
+        }
+        const ml = document.createElementNS(ns, "text");
+        ml.setAttribute("x", x + barW / 2); ml.setAttribute("y", h - 10);
+        ml.setAttribute("text-anchor", "middle"); ml.setAttribute("fill", "#94a3b8"); ml.setAttribute("font-size", "12");
+        ml.textContent = MONTH_NAMES[idx];
+        svg.appendChild(ml);
+      });
+    }
+
+    function renderDoorsChart(doors) {
+      const svg = document.getElementById("doors-chart");
+      const top = doors.slice(0, 7);
+      const w = 960, h = 215, left = 190, right = 90;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      const maxVal = Math.max(...top.map((r) => r.items_count), 1);
+      const rowH = Math.floor((h - 20) / Math.max(top.length, 1));
+      const ns = "http://www.w3.org/2000/svg";
+      top.forEach((r, i) => {
+        const y = 10 + i * rowH;
+        const barW = ((w - left - right) * r.items_count) / maxVal;
+        const lbl = document.createElementNS(ns, "text");
+        lbl.setAttribute("x", left - 10); lbl.setAttribute("y", y + 17);
+        lbl.setAttribute("text-anchor", "end"); lbl.setAttribute("fill", "#eef2ff"); lbl.setAttribute("font-size", "13");
+        lbl.textContent = r.door_series;
+        svg.appendChild(lbl);
+
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("x", left); rect.setAttribute("y", y + 4);
+        rect.setAttribute("width", Math.max(4, barW)); rect.setAttribute("height", Math.max(14, rowH - 10));
+        rect.setAttribute("rx", 5); rect.setAttribute("fill", i % 2 === 0 ? "#7c5cff" : "#22d3ee");
+        svg.appendChild(rect);
+
+        const val = document.createElementNS(ns, "text");
+        val.setAttribute("x", left + barW + 8); val.setAttribute("y", y + 17);
+        val.setAttribute("fill", "#94a3b8"); val.setAttribute("font-size", "12");
+        val.textContent = `${r.items_count} (${r.share_pct}%)`;
+        svg.appendChild(val);
+      });
+    }
+
+    function renderOverview(d) {
+      DATA = d;
+      document.getElementById("model-pill").textContent = d.model;
+      renderKpis(d.kpi);
+      renderBarChart(d.yearly);
+      renderTable("tbl-yearly", d.yearly);
+
+      const sel = document.getElementById("month-year-filter");
+      const prevYear = sel.value || "all";
+      sel.innerHTML = '<option value="all">Все годы (сезонность Янв–Дек)</option>';
+      d.yearly.forEach((r) => {
+        const opt = document.createElement("option");
+        opt.value = String(r.year); opt.textContent = r.year;
+        sel.appendChild(opt);
+      });
+      sel.value = prevYear;
+      const mRows = sel.value === "all" ? d.monthly : d.monthly.filter((r) => String(r.year) === sel.value);
+      renderMonthlyChart(d.monthly, sel.value);
+      renderTable("tbl-monthly", mRows);
+
+      renderTable("tbl-client-summary", d.client_summary);
+      renderTable("tbl-client-yearly", d.client_yearly);
+      renderTable("tbl-prepay", d.prepay);
+      renderDoorsChart(d.product_doors);
+      renderTable("tbl-doors", d.product_doors);
+      renderTable("tbl-locks", d.product_locks);
+      renderTable("tbl-finishes", d.product_finishes);
+      renderTable("tbl-districts", d.geo_districts);
+
+      const dSel = document.getElementById("district-filter");
+      const prevDist = dSel.value || "all";
+      const dists = [...new Set(d.geo_streets.map((r) => r.district))];
+      dSel.innerHTML = '<option value="all">Все районы</option>';
+      dists.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name; opt.textContent = name;
+        dSel.appendChild(opt);
+      });
+      dSel.value = prevDist;
+      const sRows = dSel.value === "all" ? d.geo_streets : d.geo_streets.filter((r) => r.district === dSel.value);
+      renderTable("tbl-streets", sRows.slice(0, 35));
+
+      renderTable("tbl-recon", d.reconciliation);
+      renderTable("tbl-dq", d.dq_summary);
+      renderTable("tbl-dups", d.dups_audit);
+    }
+
+    async function reloadOverview() {
+      const res = await fetch("/api/overview");
+      renderOverview(await res.json());
+    }
+
     document.getElementById("month-year-filter").addEventListener("change", (e) => {
       const y = e.target.value;
       const rows = y === "all" ? DATA.monthly : DATA.monthly.filter((r) => String(r.year) === y);
+      renderMonthlyChart(DATA.monthly, y);
       renderTable("tbl-monthly", rows);
+    });
+
+    document.getElementById("district-filter").addEventListener("change", (e) => {
+      const dist = e.target.value;
+      const rows = dist === "all" ? DATA.geo_streets : DATA.geo_streets.filter((r) => r.district === dist);
+      renderTable("tbl-streets", rows.slice(0, 35));
     });
 
     document.getElementById("crm-form").addEventListener("submit", async (e) => {
@@ -372,31 +537,38 @@
       renderTable("tbl-crm", data.results, cols);
     });
 
-    fetch("/api/overview").then((r) => r.json()).then((d) => {
-      DATA = d;
-      document.getElementById("model-pill").textContent = d.model;
-      renderKpis(d.kpi);
-      renderBarChart(d.yearly);
-      renderTable("tbl-yearly", d.yearly);
-      renderTable("tbl-monthly", d.monthly);
-      renderTable("tbl-client-summary", d.client_summary);
-      renderTable("tbl-client-yearly", d.client_yearly);
-      renderTable("tbl-prepay", d.prepay);
-      renderTable("tbl-doors", d.product_doors);
-      renderTable("tbl-locks", d.product_locks);
-      renderTable("tbl-finishes", d.product_finishes);
-      renderTable("tbl-districts", d.geo_districts);
-      renderTable("tbl-streets", d.geo_streets);
-      renderTable("tbl-recon", d.reconciliation);
-      renderTable("tbl-dq", d.dq_summary);
-      renderTable("tbl-dups", d.dups_audit);
-      const sel = document.getElementById("month-year-filter");
-      d.yearly.forEach((r) => {
-        const opt = document.createElement("option");
-        opt.value = r.year; opt.textContent = r.year;
-        sel.appendChild(opt);
-      });
+    document.getElementById("new-order-date").value = new Date().toISOString().slice(0, 10);
+    document.getElementById("order-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const form = e.target;
+      const btn = document.getElementById("order-btn");
+      const status = document.getElementById("order-status");
+      btn.disabled = true;
+      status.textContent = "Сохраняю заказ...";
+      const payload = Object.fromEntries(new FormData(form).entries());
+      try {
+        const res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          status.textContent = "Ошибка: " + (data.error || res.status);
+        } else {
+          status.textContent = `✅ Заказ сохранён (${data.order_key} · ${data.client_type} · ${data.door_series} · ${data.district}). Все витрины обновлены!`;
+          form.reset();
+          document.getElementById("new-order-date").value = new Date().toISOString().slice(0, 10);
+          await reloadOverview();
+        }
+      } catch (err) {
+        status.textContent = "Ошибка сети: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
     });
+
+    reloadOverview();
   </script>
 </body>
 </html>

@@ -106,6 +106,47 @@ def test_product_geography_normalizers_and_crm_search(tmp_path: Path) -> None:
     assert any(r["contract"] == "102" for r in by_street)
 
 
+def test_create_manual_order_updates_ssot_and_repeat_client(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    before = dashboard.get_overview_payload(db_path)["kpi"]
+    # Новый заказ для существующего клиента Петрова (телефон 554433 -> станет повторным!)
+    res = dashboard.create_manual_order(
+        {
+            "order_date": "2026-12-15",
+            "ready_date": "2026-12-30",
+            "contract": "3001",
+            "fio": "Петров П.П.",
+            "phone": "554433",
+            "address": "ул. Раахе 10",
+            "door_thickness": "д=80",
+            "ext_finish": "RAL 8017",
+            "int_finish": "МДФ",
+            "locks_config": "Cisa + доводчик",
+            "amount": 60000,
+            "prepay": 30000,
+        },
+        db_path=db_path,
+    )
+    assert res["ok"] is True
+    assert res["district"] == "Зашекснинский"
+    assert res["door_series"] == "Д=80"
+    assert res["prepay_share_pct"] == 50.0
+
+    after = dashboard.get_overview_payload(db_path)["kpi"]
+    assert after["total_orders"] == before["total_orders"] + 1
+    assert after["total_revenue"] == before["total_revenue"] + 60000.0
+    assert after["total_clients"] == before["total_clients"]  # клиент не продублировался!
+    assert after["repeat_clients"] == before["repeat_clients"] + 1
+
+    with pytest.raises(ValueError):
+        dashboard.create_manual_order({"fio": "Тест", "amount": -100}, db_path=db_path)
+
+
 def test_readonly_sql_guard_blocks_mutations() -> None:
     assert sql_agent.validate_readonly_sql("SELECT * FROM v_yearly_kpi;").endswith("LIMIT 100")
     for bad_sql in (
