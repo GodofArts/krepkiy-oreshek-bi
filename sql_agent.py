@@ -26,10 +26,10 @@ SCHEMA_PROMPT = """Ты дата-аналитик SQLite для базы про�
 {"title": "Короткое название витрины", "sql": "SELECT ..."}
 
 Доступные витрины (используй ТОЛЬКО их точные имена и колонки):
-1) v_yearly_kpi (year, raw_non_empty_rows, subtotal_rows, exact_duplicate_rows, clean_items, orders_count, unique_clients, b2b_orders, b2c_orders, total_revenue, avg_order_check, avg_item_price, avg_lead_days, duplicate_revenue_excluded)
+1) v_yearly_kpi (year, months_covered, is_partial_year, raw_non_empty_rows, subtotal_rows, exact_duplicate_rows, clean_items, orders_count, unique_clients, b2b_orders, b2c_orders, total_revenue, avg_order_check, avg_item_price, avg_lead_days, duplicate_revenue_excluded)
 2) v_monthly_kpi (year, month, year_month, orders_count, unique_clients, items_count, total_revenue, avg_order_check, total_prepay, prepay_share_pct)
 3) v_prepayment_yearly (year, total_orders, orders_with_prepay, prepay_coverage_pct, total_revenue, revenue_with_prepay, total_prepay, avg_prepay_share_pct, prepay_of_all_revenue_pct, prepay_gt_order_anomalies)
-4) v_client_summary (client_type, unique_clients, repeat_clients, repeat_rate_pct, total_orders, total_revenue, avg_ltv, avg_client_check)
+4) v_client_summary (client_type, unique_clients, repeat_clients, repeat_rate_pct, total_orders, total_revenue, avg_ltv, weighted_avg_order_check)
 5) v_client_yearly (year, active_clients, new_clients, returning_clients, returning_share_pct)
 6) v_dq_summary (issue_code, severity, occurrences, years_affected, first_year, last_year)
 7) v_duplicates_audit (year, source_file, excel_row, order_date, contract_norm, amount_rub, prepay_rub, duplicate_of_row)

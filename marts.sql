@@ -14,7 +14,7 @@ DROP VIEW IF EXISTS v_product_locks;
 DROP VIEW IF EXISTS v_geography_districts;
 DROP VIEW IF EXISTS v_geography_streets;
 
--- 1. Годовая аналитика (выручка, заказы, заказчики, средний чек, дубли)
+-- 1. Годовая аналитика (Grain: 1 строка = 1 год; включает флаг неполного года is_partial_year)
 CREATE VIEW v_yearly_kpi AS
 WITH raw_stats AS (
     SELECT
@@ -31,6 +31,8 @@ WITH raw_stats AS (
 order_stats AS (
     SELECT
         source_year AS year,
+        COUNT(DISTINCT order_month) AS months_covered,
+        CASE WHEN COUNT(DISTINCT order_month) < 12 THEN 1 ELSE 0 END AS is_partial_year,
         COUNT(*) AS orders_count,
         COUNT(DISTINCT client_id) AS unique_clients,
         SUM(CASE WHEN client_type = 'B2B' THEN 1 ELSE 0 END) AS b2b_orders,
@@ -43,6 +45,8 @@ order_stats AS (
 )
 SELECT
     r.year,
+    COALESCE(o.months_covered, 0) AS months_covered,
+    COALESCE(o.is_partial_year, 0) AS is_partial_year,
     r.raw_non_empty_rows,
     r.subtotal_rows,
     r.exact_duplicate_rows,
@@ -103,7 +107,7 @@ FROM orders
 GROUP BY source_year
 ORDER BY source_year;
 
--- 4. Клиентская аналитика (сегменты B2C / B2B, повторные заказы, LTV)
+-- 4. Клиентская аналитика (Grain: 1 строка = 1 сегмент; взвешенный средний чек = SUM/SUM, не AVG of AVG)
 CREATE VIEW v_client_summary AS
 SELECT
     client_type,
@@ -113,7 +117,7 @@ SELECT
     SUM(orders_count) AS total_orders,
     ROUND(SUM(total_spent), 2) AS total_revenue,
     ROUND(AVG(total_spent), 2) AS avg_ltv,
-    ROUND(AVG(avg_order_check), 2) AS avg_client_check
+    ROUND(SUM(total_spent) / NULLIF(SUM(orders_count), 0), 2) AS weighted_avg_order_check
 FROM clients
 GROUP BY client_type
 ORDER BY total_revenue DESC;

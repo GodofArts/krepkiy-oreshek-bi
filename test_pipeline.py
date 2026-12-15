@@ -147,6 +147,27 @@ def test_create_manual_order_updates_ssot_and_repeat_client(tmp_path: Path) -> N
         dashboard.create_manual_order({"fio": "Тест", "amount": -100}, db_path=db_path)
 
 
+def test_analytics_audit_fixes_date_range_weighted_avg_and_partial_year(tmp_path: Path) -> None:
+    # 1) Год 0201 отклоняется как OUT_OF_RANGE_DATE
+    iso, flag = etl.parse_date(datetime(201, 1, 21))
+    assert iso is None
+    assert flag == "OUT_OF_RANGE_DATE"
+
+    # 2) Проверка взвешенного среднего чека (SUM/SUM, не AVG of AVG) и is_partial_year
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+    ov = dashboard.get_overview_payload(db_path)
+    y2019 = [r for r in ov["yearly"] if r["year"] == 2019][0]
+    assert y2019["months_covered"] == 2
+    assert y2019["is_partial_year"] == 1
+    b2c = [r for r in ov["client_summary"] if r["client_type"] == "B2C"][0]
+    # B2C: 125 000 ₽ / 3 заказа = 41 666.67 ₽ (взвешенно), а не среднее от (50k и 25k) = 37.5k!
+    assert b2c["weighted_avg_order_check"] == pytest.approx(41666.67, abs=0.01)
+
+
 def test_readonly_sql_guard_blocks_mutations() -> None:
     assert sql_agent.validate_readonly_sql("SELECT * FROM v_yearly_kpi;").endswith("LIMIT 100")
     for bad_sql in (

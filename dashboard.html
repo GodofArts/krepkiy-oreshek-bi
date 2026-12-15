@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Крепкий Орешек · BI & SQL-Агент</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     :root {
       --bg: #0b0e17; --card: #131829; --border: #252e4a; --accent: #7c5cff;
@@ -45,6 +47,9 @@
       border-radius: 9px; padding: 8px 12px; font-size: 14px;
     }
     .bar-chart { width: 100%; height: 240px; display: block; }
+    #cherepovets-map { width: 100%; height: 460px; border-radius: 12px; border: 1px solid var(--border); background: #0d1220; }
+    .map-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .map-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
     .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
     .ask-form { display: flex; gap: 10px; margin-bottom: 12px; }
@@ -86,7 +91,7 @@
 
     <section class="view active" id="view-overview">
       <div class="panel">
-        <h2>Выручка по годам (чистая SSOT, ₽)</h2>
+        <h2>Выручка по годам (чистая SSOT, ₽) <span class="kpi-sub">* 2023 — неполный год (Янв–Июн, 6 мес.)</span></h2>
         <svg class="bar-chart" id="yearly-chart"></svg>
       </div>
       <div class="panel">
@@ -138,9 +143,21 @@
       </div>
       <div class="panel">
         <h2>
-          Топ улиц Череповца с установкой (v_geography_streets)
+          Карта заказов по улицам Череповца
           <select id="district-filter"><option value="all">Все районы</option></select>
         </h2>
+        <div id="cherepovets-map"></div>
+        <div class="map-legend" id="map-legend">
+          <span><i class="map-dot" style="background:#22d3ee"></i>Зашекснинский</span>
+          <span><i class="map-dot" style="background:#7c5cff"></i>Заягорбский</span>
+          <span><i class="map-dot" style="background:#34d399"></i>Индустриальный</span>
+          <span><i class="map-dot" style="background:#fbbf24"></i>Северный</span>
+          <span><i class="map-dot" style="background:#f472b6"></i>Пригород / район</span>
+          <span id="map-summary" style="margin-left:auto;"></span>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Топ улиц Череповца с установкой (v_geography_streets)</h2>
         <div class="table-wrap" id="tbl-streets"></div>
       </div>
     </section>
@@ -276,8 +293,8 @@
 
         const yr = document.createElementNS(ns, "text");
         yr.setAttribute("x", x + barW / 2); yr.setAttribute("y", h - 10);
-        yr.setAttribute("text-anchor", "middle"); yr.setAttribute("fill", "#94a3b8"); yr.setAttribute("font-size", "13");
-        yr.textContent = r.year;
+        yr.setAttribute("text-anchor", "middle"); yr.setAttribute("fill", r.is_partial_year ? "#fbbf24" : "#94a3b8"); yr.setAttribute("font-size", "13");
+        yr.textContent = r.is_partial_year ? `${r.year}*` : r.year;
         svg.appendChild(yr);
       });
     }
@@ -368,6 +385,9 @@
         document.querySelectorAll(".view").forEach((x) => x.classList.remove("active"));
         t.classList.add("active");
         document.getElementById("view-" + t.dataset.view).classList.add("active");
+        if (t.dataset.view === "product" && MAP_INSTANCE) {
+          setTimeout(() => MAP_INSTANCE.invalidateSize(), 60);
+        }
       });
     });
 
@@ -459,6 +479,68 @@
       });
     }
 
+    const DISTRICT_COLORS = {
+      "Зашекснинский": "#22d3ee",
+      "Заягорбский": "#7c5cff",
+      "Индустриальный": "#34d399",
+      "Северный": "#fbbf24",
+      "Пригород / район": "#f472b6",
+    };
+    let MAP_INSTANCE = null;
+    let MAP_LAYER = null;
+
+    function renderCherepovetsMap(points, selectedDistrict) {
+      const container = document.getElementById("cherepovets-map");
+      const summaryEl = document.getElementById("map-summary");
+      const filtered = selectedDistrict === "all" ? points : points.filter((p) => p.district === selectedDistrict);
+      const totalItems = filtered.reduce((acc, p) => acc + Number(p.items_count || 0), 0);
+      summaryEl.textContent = `На карте: ${filtered.length} улиц · ${fmtInt(totalItems)} дверей (без персональных квартир)`;
+
+      if (typeof L === "undefined") {
+        container.innerHTML = '<div style="padding:24px;color:#94a3b8;">Не удалось загрузить карту Leaflet (нет интернета). Таблица улиц ниже работает полностью офлайн.</div>';
+        return;
+      }
+      if (!MAP_INSTANCE) {
+        MAP_INSTANCE = L.map("cherepovets-map", { scrollWheelZoom: true }).setView([59.1226, 37.9035], 12);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 18,
+          attribution: "&copy; OpenStreetMap contributors",
+        }).addTo(MAP_INSTANCE);
+        MAP_LAYER = L.layerGroup().addTo(MAP_INSTANCE);
+      }
+      MAP_LAYER.clearLayers();
+      const maxCnt = Math.max(...filtered.map((p) => Number(p.items_count || 1)), 1);
+      const bounds = [];
+      filtered.forEach((p) => {
+        const color = DISTRICT_COLORS[p.district] || "#94a3b8";
+        const radius = 7 + Math.round((18 * Number(p.items_count || 1)) / maxCnt);
+        const marker = L.circleMarker([p.lat, p.lon], {
+          radius,
+          color: "#0b0e17",
+          weight: 1.5,
+          fillColor: color,
+          fillOpacity: 0.78,
+        });
+        marker.bindPopup(
+          `<div style="font-family:Segoe UI,sans-serif;font-size:13px;line-height:1.45;">
+            <b>${p.street}</b><br/>
+            Район: ${p.district}<br/>
+            Дверей (позиций): <b>${fmtInt(p.items_count)}</b><br/>
+            Уникальных клиентов: <b>${fmtInt(p.unique_clients)}</b><br/>
+            Выручка: <b>${fmtRub(p.total_revenue)}</b><br/>
+            Средняя цена: <b>${fmtRub(p.avg_price)}</b>
+          </div>`
+        );
+        marker.addTo(MAP_LAYER);
+        bounds.push([p.lat, p.lon]);
+      });
+      if (bounds.length > 0 && selectedDistrict !== "all") {
+        MAP_INSTANCE.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+      } else if (selectedDistrict === "all") {
+        MAP_INSTANCE.setView([59.1226, 37.9035], 12);
+      }
+    }
+
     function renderOverview(d) {
       DATA = d;
       document.getElementById("model-pill").textContent = d.model;
@@ -500,6 +582,7 @@
       dSel.value = prevDist;
       const sRows = dSel.value === "all" ? d.geo_streets : d.geo_streets.filter((r) => r.district === dSel.value);
       renderTable("tbl-streets", sRows.slice(0, 35));
+      renderCherepovetsMap(d.geo_map_points || [], dSel.value);
 
       renderTable("tbl-recon", d.reconciliation);
       renderTable("tbl-dq", d.dq_summary);
@@ -522,6 +605,7 @@
       const dist = e.target.value;
       const rows = dist === "all" ? DATA.geo_streets : DATA.geo_streets.filter((r) => r.district === dist);
       renderTable("tbl-streets", rows.slice(0, 35));
+      renderCherepovetsMap(DATA.geo_map_points || [], dist);
     });
 
     document.getElementById("crm-form").addEventListener("submit", async (e) => {

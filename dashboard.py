@@ -24,7 +24,18 @@ PORT = 8780
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = PROJECT_DIR / "data" / "krepkiy_oreshek.db"
 HTML_FILE = PROJECT_DIR / "dashboard.html"
+COORDS_FILE = PROJECT_DIR / "cherepovets_coords.json"
 DB_PATH = DEFAULT_DB_PATH
+
+
+def load_street_coords() -> dict[str, list[float]]:
+    if not COORDS_FILE.exists():
+        return {}
+    try:
+        data = json.loads(COORDS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
 
 
 def _fetch_view(db_path: Path, view_name: str) -> list[dict[str, Any]]:
@@ -270,6 +281,12 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     product_locks = _fetch_view(db_path, "v_product_locks")
     geo_districts = _fetch_view(db_path, "v_geography_districts")
     geo_streets = _fetch_view(db_path, "v_geography_streets")[:120]
+    coords_map = load_street_coords()
+    geo_map_points: list[dict[str, Any]] = []
+    for row in geo_streets:
+        pt = coords_map.get(str(row.get("street", "")))
+        if pt and len(pt) == 2:
+            geo_map_points.append({**row, "lat": pt[0], "lon": pt[1]})
 
     total_revenue = round(sum(float(r["total_revenue"] or 0) for r in yearly), 2)
     total_orders = sum(int(r["orders_count"] or 0) for r in yearly)
@@ -308,6 +325,7 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
         "product_locks": product_locks,
         "geo_districts": geo_districts,
         "geo_streets": geo_streets,
+        "geo_map_points": geo_map_points,
     }
 
 
