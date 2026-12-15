@@ -1,0 +1,107 @@
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from openpyxl import Workbook, load_workbook
+
+import dashboard
+import etl
+import report_excel
+import sql_agent
+
+
+def build_synthetic_excels(root: Path) -> None:
+    """Создаёт 2 синтетических Excel-файла с реальными ловушками (итоги, дубли, мульти-дверь, предоплата)."""
+    wb1 = Workbook()
+    ws1 = wb1.active
+    ws1.append([
+        "Дата заказа", "Дата готовности ", "№ договора", "Ф.И.О. заказчика", "Адрес установки",
+        "Толщина двери", "№ контактного телефона", "Цена двери", "Наружная оттделка",
+        "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл",
+    ])
+    # 1) Обычный клиент B2C (2 двери в одном договоре 101; предоплата записана общей суммой на 1-ю дверь!)
+    ws1.append([datetime(2019, 1, 10), datetime(2019, 1, 25), 101, "Иванов И.И.", "ул. Ленина 1", "70", "89211112233", "960*2050", "МДФ", "МДФ", "Гардиан", 30000, 40000])
+    ws1.append([datetime(2019, 1, 10), datetime(2019, 1, 25), 101, "Иванов И.И.", "ул. Ленина 1", "70", "89211112233", "860*2050", "МДФ", "МДФ", "Гардиан", 30000, None])
+    # 2) Полный дубль строки (договор 102)
+    ws1.append([datetime(2019, 2, 5), datetime(2019, 2, 20), 102, "Петров П.П.", "пр. Победы 5", "80", "554433", "960*2080", "Порошок", "МДФ", "Меттем", 25000, 15000])
+    ws1.append([datetime(2019, 2, 5), datetime(2019, 2, 20), 102, "Петров П.П.", "пр. Победы 5", "80", "554433", "960*2080", "Порошок", "МДФ", "Меттем", 25000, 15000])
+    # 3) Строка-итог Excel (=SUM) — должна быть исключена!
+    ws1.append([None, None, None, None, None, None, None, None, None, None, None, 110000, None])
+    wb1.save(root / "clients_2019.xlsx")
+
+    wb2 = Workbook()
+    ws2 = wb2.active
+    ws2.append([
+        "Дата заказа", "Дата готовности ", "№ договора", "Ф.И.О. заказчика", "Адрес установки",
+        "Толщина двери", "№ контактного телефона", "Размер двери", "Наружная оттделка",
+        "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл",
+    ])
+    # Повторный клиент Иванов И.И. в 2020 (телефон в другом формате +7) + аномалия готовность < заказ
+    ws2.append(["15,03,2020", datetime(2020, 3, 10), 201, "Иванов Иван", "ул. Ленина 1", "80", "+7 (921) 111-22-33", "960*2050", "МДФ", "МДФ", "Кале", 40000, 20000])
+    # Клиент B2B (счёт)
+    ws2.append([datetime(2020, 4, 1), datetime(2020, 4, 15), "сч 12", "ООО СтройДом", "пр. Строителей 9", "70", "89219998877", "1000*2100", "Порошок", "Порошок", "Апекс", 100000, 100000])
+    wb2.save(root / "clients_2020.xlsx")
+
+
+def test_etl_ssot_dedup_subtotals_and_marts(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+
+    stats = etl.run_etl(src_dir, db_path)
+    assert stats["raw_rows"] == 7
+    assert stats["clean_items"] == 5  # 1 subtotal + 1 exact duplicate исключены
+    assert stats["orders"] == 4       # 101 (2 двери=1 договор), 102, 201, сч 12
+    assert stats["clients"] == 3      # Иванов (повторный!), Петров, ООО СтройДом
+
+    overview = dashboard.get_overview_payload(db_path)
+    assert overview["kpi"]["total_revenue"] == 225000.0  # 60k + 25k + 40k + 100k (без 110k итога и без 25k дубля!)
+    assert overview["kpi"]["excluded_subtotals"] == 110000.0
+    assert overview["kpi"]["excluded_dups"] == 25000.0
+    assert overview["kpi"]["repeat_clients"] == 1        # Иванов
+
+    # Проверка, что предоплата по мульти-дверному договору 101 (40k / 60k) НЕ попала в аномалию > 100%
+    prepay_2019 = [r for r in overview["prepay"] if r["year"] == 2019][0]
+    assert prepay_2019["prepay_gt_order_anomalies"] == 0
+    assert prepay_2019["avg_prepay_share_pct"] == pytest.approx(64.7, abs=0.1)  # (40k + 15k) / (60k + 25k) = 64.7%
+
+
+def test_excel_report_export(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    out_xlsx = tmp_path / "analytics.xlsx"
+    report_excel.export_analytics_workbook(db_path, out_xlsx)
+    assert out_xlsx.exists()
+    wb = load_workbook(out_xlsx)
+    assert "Годовая сводка" in wb.sheetnames
+    assert "Сверка с сырым Excel" in wb.sheetnames
+    wb.close()
+
+
+def test_readonly_sql_guard_blocks_mutations() -> None:
+    assert sql_agent.validate_readonly_sql("SELECT * FROM v_yearly_kpi;").endswith("LIMIT 100")
+    for bad_sql in (
+        "DELETE FROM orders",
+        "DROP TABLE clients",
+        "SELECT 1; DROP TABLE orders",
+        "PRAGMA table_info(orders)",
+        "UPDATE orders SET total_amount = 0",
+    ):
+        with pytest.raises(ValueError):
+            sql_agent.validate_readonly_sql(bad_sql)
+
+
+def test_lie_detector_catches_hallucinated_numbers() -> None:
+    rows = [[2019, 13063330.0, 295], [2020, 8284894.0, 237]]
+    honest = sql_agent.verify_reply_numbers("В 2019 году выручка составила 13 063 330 ₽ по 295 заказам.", rows)
+    assert honest["verified"] is True
+    assert honest["suspicious_numbers"] == []
+
+    hallucinated = sql_agent.verify_reply_numbers("В 2019 году выручка составила 99 500 000 ₽ по 295 заказам.", rows)
+    assert hallucinated["verified"] is False
+    assert "99 500 000" in hallucinated["suspicious_numbers"]

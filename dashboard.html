@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Крепкий Орешек · BI & SQL-Агент</title>
+  <style>
+    :root {
+      --bg: #0b0e17; --card: #131829; --border: #252e4a; --accent: #7c5cff;
+      --cyan: #22d3ee; --green: #34d399; --amber: #fbbf24; --red: #f87171;
+      --text: #eef2ff; --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 16px 24px; background: #0f1424; border-bottom: 1px solid var(--border);
+    }
+    .title { font-size: 19px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--cyan); }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab {
+      background: var(--card); color: var(--muted); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 600;
+    }
+    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 26px; font-weight: 700; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-bottom: 18px; }
+    .panel h2 { margin: 0 0 14px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; background: #101525; position: sticky; top: 0; }
+    tr:hover td { background: rgba(124,92,255,0.08); }
+    select, input {
+      background: #0d1220; color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px 12px; font-size: 14px;
+    }
+    .bar-chart { width: 100%; height: 240px; display: block; }
+    .ask-form { display: flex; gap: 10px; margin-bottom: 12px; }
+    .ask-form input { flex: 1; }
+    .btn {
+      background: linear-gradient(135deg, var(--accent), #5b3df5); color: #fff;
+      border: none; border-radius: 9px; padding: 9px 18px; font-weight: 600; cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .btn-ghost { background: #101525; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .chip { background: #101525; color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+    .chip:hover { border-color: var(--cyan); }
+    .badge-ok { display: inline-block; background: rgba(52,211,153,0.15); color: var(--green); border: 1px solid rgba(52,211,153,0.4); padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; }
+    .badge-warn { display: inline-block; background: rgba(248,113,113,0.15); color: var(--red); border: 1px solid rgba(248,113,113,0.4); padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; }
+    pre.sql { background: #090c14; border: 1px solid var(--border); border-radius: 10px; padding: 12px; overflow-x: auto; font-size: 12px; color: var(--cyan); }
+    .reply-box { background: #0f1526; border-left: 3px solid var(--accent); padding: 12px 14px; border-radius: 8px; margin: 12px 0; line-height: 1.5; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      Крепкий Орешек · Череповец (2015–2023)
+      <span class="pill">SQLite SSOT</span>
+      <span class="pill" id="model-pill">qwen3.5:4b</span>
+    </div>
+    <nav>
+      <button class="tab active" data-view="overview">Обзор и динамика</button>
+      <button class="tab" data-view="clients">Клиенты и предоплата</button>
+      <button class="tab" data-view="dq">Качество данных и аудит</button>
+      <button class="tab" data-view="agent">SQL-Агент (витрины)</button>
+    </nav>
+  </header>
+
+  <div class="wrap">
+    <div class="kpi-grid" id="kpi-grid"></div>
+
+    <section class="view active" id="view-overview">
+      <div class="panel">
+        <h2>Выручка по годам (чистая SSOT, ₽)</h2>
+        <svg class="bar-chart" id="yearly-chart"></svg>
+      </div>
+      <div class="panel">
+        <h2>Годовая аналитика (v_yearly_kpi)</h2>
+        <div class="table-wrap" id="tbl-yearly"></div>
+      </div>
+      <div class="panel">
+        <h2>
+          Помесячная динамика (v_monthly_kpi)
+          <select id="month-year-filter"><option value="all">Все годы</option></select>
+        </h2>
+        <div class="table-wrap" id="tbl-monthly"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-clients">
+      <div class="panel">
+        <h2>Клиентские сегменты B2C / B2B (v_client_summary)</h2>
+        <div class="table-wrap" id="tbl-client-summary"></div>
+      </div>
+      <div class="panel">
+        <h2>Новые vs Повторные клиенты по годам (v_client_yearly)</h2>
+        <div class="table-wrap" id="tbl-client-yearly"></div>
+      </div>
+      <div class="panel">
+        <h2>Доля предоплаты по годам на уровне договоров (v_prepayment_yearly)</h2>
+        <div class="table-wrap" id="tbl-prepay"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-dq">
+      <div class="panel">
+        <h2>Сверка с сырым Excel: сколько бы «наврала» наивная сумма (v_reconciliation)</h2>
+        <div class="table-wrap" id="tbl-recon"></div>
+      </div>
+      <div class="panel">
+        <h2>Сводка проблем качества данных (v_dq_summary)</h2>
+        <div class="table-wrap" id="tbl-dq"></div>
+      </div>
+      <div class="panel">
+        <h2>Аудит полных дублей строк (v_duplicates_audit)</h2>
+        <div class="table-wrap" id="tbl-dups"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-agent">
+      <div class="panel">
+        <h2>Построить SQL-витрину по запросу + Детектор вранья ИИ</h2>
+        <div class="chips">
+          <button class="chip" type="button">Топ-5 самых прибыльных месяцев за все годы</button>
+          <button class="chip" type="button">В каком году была самая высокая доля предоплаты?</button>
+          <button class="chip" type="button">Сравни B2C и B2B по повторным заказам и LTV</button>
+          <button class="chip" type="button">Сколько выручки отсекли из-за итогов Excel и дублей по годам?</button>
+        </div>
+        <form class="ask-form" id="ask-form">
+          <input id="ask-input" type="text" placeholder="Задайте аналитический вопрос по базе (2015–2023)..." required />
+          <button class="btn" id="ask-btn" type="submit">Построить витрину</button>
+        </form>
+        <div id="agent-result"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const fmtInt = (n) => n == null ? "—" : Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 0 });
+    const fmtRub = (n) => n == null ? "—" : Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 0 }) + " ₽";
+    let DATA = null;
+    let LAST_MART = null;
+
+    function renderTable(containerId, rows, colNames = null) {
+      const el = document.getElementById(containerId);
+      if (!rows || rows.length === 0) { el.textContent = "Нет данных"; return; }
+      const cols = colNames || Object.keys(rows[0]);
+      const tbl = document.createElement("table");
+      const thead = document.createElement("thead");
+      const trh = document.createElement("tr");
+      cols.forEach((c) => { const th = document.createElement("th"); th.textContent = c; trh.appendChild(th); });
+      thead.appendChild(trh);
+      tbl.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      rows.forEach((r) => {
+        const tr = document.createElement("tr");
+        cols.forEach((c, i) => {
+          const td = document.createElement("td");
+          const val = Array.isArray(r) ? r[i] : r[c];
+          td.textContent = typeof val === "number" ? val.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : (val ?? "—");
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      el.innerHTML = "";
+      el.appendChild(tbl);
+    }
+
+    function renderBarChart(yearly) {
+      const svg = document.getElementById("yearly-chart");
+      const w = 960, h = 230, pad = 34;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      const maxVal = Math.max(...yearly.map((r) => r.total_revenue), 1);
+      const step = (w - pad * 2) / yearly.length;
+      yearly.forEach((r, idx) => {
+        const barW = Math.max(24, step - 22);
+        const barH = ((h - 65) * r.total_revenue) / maxVal;
+        const x = pad + idx * step + (step - barW) / 2;
+        const y = h - 30 - barH;
+        const ns = "http://www.w3.org/2000/svg";
+
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("x", x); rect.setAttribute("y", y);
+        rect.setAttribute("width", barW); rect.setAttribute("height", barH);
+        rect.setAttribute("rx", 6); rect.setAttribute("fill", "#7c5cff");
+        svg.appendChild(rect);
+
+        const lbl = document.createElementNS(ns, "text");
+        lbl.setAttribute("x", x + barW / 2); lbl.setAttribute("y", y - 6);
+        lbl.setAttribute("text-anchor", "middle"); lbl.setAttribute("fill", "#22d3ee"); lbl.setAttribute("font-size", "12");
+        lbl.textContent = (r.total_revenue / 1e6).toFixed(1) + "M";
+        svg.appendChild(lbl);
+
+        const yr = document.createElementNS(ns, "text");
+        yr.setAttribute("x", x + barW / 2); yr.setAttribute("y", h - 10);
+        yr.setAttribute("text-anchor", "middle"); yr.setAttribute("fill", "#94a3b8"); yr.setAttribute("font-size", "13");
+        yr.textContent = r.year;
+        svg.appendChild(yr);
+      });
+    }
+
+    function renderKpis(kpi) {
+      const cards = [
+        { label: "Чистая выручка (SSOT)", val: fmtRub(kpi.total_revenue), sub: `Отсечено итогов: ${fmtRub(kpi.excluded_subtotals)} · дублей: ${fmtRub(kpi.excluded_dups)}` },
+        { label: "Заказы / позиции дверей", val: `${fmtInt(kpi.total_orders)} / ${fmtInt(kpi.total_items)}`, sub: `Средний чек договора: ${fmtRub(kpi.avg_order_check)}` },
+        { label: "Уникальные заказчики", val: fmtInt(kpi.total_clients), sub: `Повторных: ${fmtInt(kpi.repeat_clients)} (${kpi.repeat_rate_pct}%)` },
+        { label: "Средняя доля предоплаты", val: `${kpi.avg_prepay_share_pct}%`, sub: "По договорам с указанной предоплатой (2015–2023)" },
+      ];
+      const grid = document.getElementById("kpi-grid");
+      grid.innerHTML = "";
+      cards.forEach((c) => {
+        const d = document.createElement("div"); d.className = "kpi";
+        d.innerHTML = `<div class="kpi-label"></div><div class="kpi-val"></div><div class="kpi-sub"></div>`;
+        d.children[0].textContent = c.label; d.children[1].textContent = c.val; d.children[2].textContent = c.sub;
+        grid.appendChild(d);
+      });
+    }
+
+    function downloadMartCsv() {
+      if (!LAST_MART) return;
+      const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = [LAST_MART.columns.map(esc).join(";")];
+      LAST_MART.rows.forEach((r) => lines.push(r.map(esc).join(";")));
+      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "data_mart.csv";
+      a.click();
+    }
+
+    async function askAgent(question) {
+      const box = document.getElementById("agent-result");
+      const btn = document.getElementById("ask-btn");
+      btn.disabled = true;
+      box.textContent = "Генерирую SQL-витрину и проверяю числа...";
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question }),
+        });
+        const data = await res.json();
+        if (!res.ok) { box.textContent = "Ошибка: " + (data.error || res.status); return; }
+        LAST_MART = data;
+        box.innerHTML = "";
+
+        const top = document.createElement("div");
+        top.style.display = "flex"; top.style.justifyContent = "space-between"; top.style.alignItems = "center"; top.style.gap = "10px"; top.style.flexWrap = "wrap";
+        const badge = document.createElement("span");
+        if (data.fact_check && data.fact_check.verified) {
+          badge.className = "badge-ok";
+          badge.textContent = `✅ Проверено по SQL (${data.source} · чисел проверено: ${data.fact_check.checked_count})`;
+        } else {
+          badge.className = "badge-warn";
+          badge.textContent = `⚠️ Найдено расхождение с SQL (враньё ИИ поймано): ${(data.fact_check?.suspicious_numbers || []).join(", ")}`;
+        }
+        const dl = document.createElement("button");
+        dl.className = "btn-ghost"; dl.type = "button"; dl.textContent = "Скачать витрину (CSV)";
+        dl.addEventListener("click", downloadMartCsv);
+        top.appendChild(badge); top.appendChild(dl);
+        box.appendChild(top);
+
+        const rep = document.createElement("div");
+        rep.className = "reply-box"; rep.textContent = data.reply;
+        box.appendChild(rep);
+
+        const pre = document.createElement("pre");
+        pre.className = "sql"; pre.textContent = data.sql;
+        box.appendChild(pre);
+
+        const wrap = document.createElement("div");
+        wrap.className = "table-wrap"; wrap.id = "mart-table";
+        box.appendChild(wrap);
+        renderTable("mart-table", data.rows, data.columns);
+      } catch (err) {
+        box.textContent = "Ошибка связи: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.querySelectorAll(".tab").forEach((t) => {
+      t.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
+        document.querySelectorAll(".view").forEach((x) => x.classList.remove("active"));
+        t.classList.add("active");
+        document.getElementById("view-" + t.dataset.view).classList.add("active");
+      });
+    });
+
+    document.getElementById("ask-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = document.getElementById("ask-input").value.trim();
+      if (q) askAgent(q);
+    });
+
+    document.querySelectorAll(".chip").forEach((c) => {
+      c.addEventListener("click", () => {
+        document.getElementById("ask-input").value = c.textContent;
+        askAgent(c.textContent);
+      });
+    });
+
+    document.getElementById("month-year-filter").addEventListener("change", (e) => {
+      const y = e.target.value;
+      const rows = y === "all" ? DATA.monthly : DATA.monthly.filter((r) => String(r.year) === y);
+      renderTable("tbl-monthly", rows);
+    });
+
+    fetch("/api/overview").then((r) => r.json()).then((d) => {
+      DATA = d;
+      document.getElementById("model-pill").textContent = d.model;
+      renderKpis(d.kpi);
+      renderBarChart(d.yearly);
+      renderTable("tbl-yearly", d.yearly);
+      renderTable("tbl-monthly", d.monthly);
+      renderTable("tbl-client-summary", d.client_summary);
+      renderTable("tbl-client-yearly", d.client_yearly);
+      renderTable("tbl-prepay", d.prepay);
+      renderTable("tbl-recon", d.reconciliation);
+      renderTable("tbl-dq", d.dq_summary);
+      renderTable("tbl-dups", d.dups_audit);
+      const sel = document.getElementById("month-year-filter");
+      d.yearly.forEach((r) => {
+        const opt = document.createElement("option");
+        opt.value = r.year; opt.textContent = r.year;
+        sel.appendChild(opt);
+      });
+    });
+  </script>
+</body>
+</html>

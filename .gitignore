@@ -1,0 +1,16 @@
+# Виртуальное окружение и кэш Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+
+# СТРОГО ЗАПРЕЩЕНО коммитить реальные данные клиентов и отчёты!
+data/
+output/
+*.db
+*.sqlite
+*.sqlite3
+*.xlsx
+*.xls
+*.csv
