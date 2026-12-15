@@ -23,6 +23,162 @@ B2B_KEYWORDS = (
     "завод", "комбинат", "ук ", "ип ", "счет", "сч ", "сч.", "безнал", "ндс",
 )
 
+DISTRICT_STREETS: dict[str, tuple[str, ...]] = {
+    "Зашекснинский": (
+        "шекснинск", "октябрьск", "раахе", "ленинградск", "любецк", "городецк",
+        "рыбинск", "наседкин", "монтклер", "батюшков", "матуринск", "сазонов",
+        "ленинград", "шекснин", "октябр",
+    ),
+    "Заягорбский": (
+        "побед", "архангельск", "краснодонц", "первомайск", "беляев", "олимпийск",
+        "юбилейн", "гогол", "моченков", "командарм", "белов", "суворов", "остинск",
+        "наседкин", "краснодон",
+    ),
+    "Индустриальный": (
+        "ленин", "металлург", "сталевар", "горьк", "верещаг", "советск", "вологодск",
+        "бардин", "ломоносов", "луначарск", "строител", "комсомольск", "карла либкнехт",
+        "карла маркс", "максима горьк", "менделеев", "ледовый", "чкалов", "устюженск",
+    ),
+    "Северный": (
+        "пионерск", "северное ш", "молодежн", "кирилловск", "маяковск", "тина",
+    ),
+    "Пригород / район": (
+        "малечкин", "тоншалов", "ирдоматк", "ботов", "суда", "мякса", "климовск",
+        "нелазск", "кадуй", "шексна", "вологд", "белозерск", "кириллов", "д.", "пос.", "п.", "с.",
+    ),
+}
+
+STREET_ALIASES: dict[str, str] = {
+    "победы": "пр. Победы",
+    "пр. победы": "пр. Победы",
+    "пр-т победы": "пр. Победы",
+    "ленина": "ул. Ленина",
+    "раахе": "ул. Раахе",
+    "шекснинский": "Шекснинский пр.",
+    "октябрьский": "Октябрьский пр.",
+    "краснодонцев": "ул. Краснодонцев",
+    "ленинградская": "ул. Ленинградская",
+    "архангельская": "ул. Архангельская",
+    "м. горького": "ул. М. Горького",
+    "горького": "ул. М. Горького",
+    "первомайская": "ул. Первомайская",
+    "вологодская": "ул. Вологодская",
+    "любецкая": "ул. Любецкая",
+    "городецкая": "ул. Городецкая",
+    "сталеваров": "ул. Сталеваров",
+    "рыбинская": "ул. Рыбинская",
+    "металлургов": "ул. Металлургов",
+    "олимпийская": "ул. Олимпийская",
+    "остинская": "ул. Остинская",
+    "беляева": "ул. Беляева",
+    "верещагина": "ул. Верещагина",
+    "моченкова": "ул. Моченкова",
+    "п. малечкино": "п. Малечкино",
+    "малечкино": "п. Малечкино",
+}
+
+
+def normalize_door_series(val: Any) -> tuple[str, int, int]:
+    """Возвращает (серия_двери, is_fireproof, has_thermo)."""
+    raw = clean_str(val).lower()
+    if not raw:
+        return "Не указано", 0, 0
+    is_fire = 1 if ("прот" in raw or "пож" in raw or "ei" in raw) else 0
+    has_thermo = 1 if "термо" in raw else 0
+    if "решет" in raw or "решёт" in raw:
+        return "Решётка", is_fire, has_thermo
+    if "ремонт" in raw:
+        return "Ремонт / сервис", is_fire, has_thermo
+    m = re.search(r"д\s*=?\s*(\d{2,3})", raw)
+    if m:
+        num = m.group(1)
+        if is_fire:
+            return f"Д={num} Противопожарная", 1, has_thermo
+        if has_thermo:
+            return f"Д={num} Терморазрыв", is_fire, 1
+        return f"Д={num}", is_fire, has_thermo
+    return "Прочее", is_fire, has_thermo
+
+
+def normalize_finish_group(val: Any, is_internal: bool = False) -> str:
+    raw = clean_str(val).lower()
+    if not raw:
+        return "Не указано"
+    if "лдсп" in raw:
+        return "ЛДСП"
+    if "мдф" in raw or "фрез" in raw or "панел" in raw:
+        return "МДФ / панель"
+    m_ral = re.search(r"\b(8017|7040|7035|7004|8019|9003|9005|9016|7024|7016|6005|5005|3005)\b", raw)
+    if m_ral:
+        return f"RAL {m_ral.group(1)}"
+    if "антик" in raw and ("черн" in raw or "чёрн" in raw):
+        return "Антик чёрный"
+    if "ап." in raw or "ап " in raw or "апельсин" in raw or ("антик" in raw and "кор" in raw):
+        return "Ап. Кор / Антик кор."
+    if "антик" in raw:
+        return "Антик (прочий)"
+    if "шагрен" in raw:
+        return "Шагрень"
+    if "бел" in raw:
+        return "Белый / эмаль"
+    if "рал" in raw or "ral" in raw or "порош" in raw or "к-03" in raw:
+        return "Порошок / RAL (прочие)"
+    return "Прочее" if not is_internal else "Прочее (внутр.)"
+
+
+def normalize_lock_brand(val: Any) -> tuple[str, int]:
+    """Возвращает (основной_бренд_или_тип, has_closer)."""
+    raw = clean_str(val).lower()
+    if not raw:
+        return "Не указано", 0
+    has_closer = 1 if "доводчик" in raw else 0
+    if "противопож" in raw or "пожар" in raw:
+        return "Противопожарный", has_closer
+    if "меттем" in raw:
+        return "Меттем", has_closer
+    if "апекс" in raw or "apecs" in raw:
+        return "Апекс (Apecs)", has_closer
+    if "кале" in raw or "kale" in raw:
+        return "Кале (Kale)", has_closer
+    if "гардиан" in raw or "guardian" in raw:
+        return "Гардиан", has_closer
+    if "бордер" in raw or "border" in raw:
+        return "Бордер", has_closer
+    if "эльбор" in raw:
+        return "Эльбор", has_closer
+    if "чиза" in raw or "cisa" in raw:
+        return "Cisa", has_closer
+    if "свои" in raw or "клиент" in raw:
+        return "Замки клиента", has_closer
+    return "Прочие / комбо", has_closer
+
+
+def normalize_street_and_delivery(val: Any) -> tuple[str, str, str]:
+    """Возвращает (delivery_mode, street_norm, district)."""
+    raw = clean_str(val)
+    low = raw.lower()
+    if not low:
+        return "Не указано", "Не указано", "Не указано"
+    if "без уст" in low or "без дост" in low or "самовывоз" in low:
+        return "Самовывоз / без установки", "Самовывоз / без установки", "Самовывоз / без установки"
+
+    head = re.split(r"\s+\d|\s*д\.\s*\d|\s*кв\.|,", low)[0].strip(" .,-")
+    head = re.sub(r"^(ул\.|улица|пер\.|переулок)\s+", "", head).strip()
+    if head in STREET_ALIASES:
+        street = STREET_ALIASES[head]
+    elif head:
+        street = head.title()
+    else:
+        street = "Прочие адреса"
+
+    district = "Прочие / не определён"
+    check_text = f"{head} {low}"
+    for dist_name, patterns in DISTRICT_STREETS.items():
+        if any(pat in check_text for pat in patterns):
+            district = dist_name
+            break
+    return "Установка / доставка", street, district
+
 
 def clean_str(val: Any) -> str:
     if val is None:
@@ -167,6 +323,16 @@ def init_schema(conn: sqlite3.Connection) -> None:
             ext_finish TEXT,
             int_finish TEXT,
             locks_config TEXT,
+            door_series TEXT,
+            is_fireproof INTEGER NOT NULL DEFAULT 0,
+            has_thermo INTEGER NOT NULL DEFAULT 0,
+            ext_finish_group TEXT,
+            int_finish_group TEXT,
+            lock_brand TEXT,
+            has_closer INTEGER NOT NULL DEFAULT 0,
+            delivery_mode TEXT,
+            street_norm TEXT,
+            district TEXT,
             amount_rub REAL,
             prepay_rub REAL,
             amount_formula TEXT,
@@ -280,6 +446,11 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             ext_raw = clean_str(ext_v)
             int_raw = clean_str(int_v)
             locks_raw = clean_str(locks_v)
+            door_series, is_fireproof, has_thermo = normalize_door_series(thick_raw)
+            ext_finish_group = normalize_finish_group(ext_raw, is_internal=False)
+            int_finish_group = normalize_finish_group(int_raw, is_internal=True)
+            lock_brand, has_closer = normalize_lock_brand(locks_raw)
+            delivery_mode, street_norm, district = normalize_street_and_delivery(addr_raw)
             amount_rub, amt_flag = parse_money(amt_v)
             prepay_rub, prep_flag = parse_money(prep_v)
 
@@ -387,7 +558,12 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     ord_date, rdy_date, order_month, contract_raw, contract_norm,
                     fio_raw, fio_norm, client_type, addr_raw, thick_raw,
                     phone_raw, phone_norm, phone_kind, door_size, door_price,
-                    ext_raw, int_raw, locks_raw, amount_rub, prepay_rub,
+                    ext_raw, int_raw, locks_raw,
+                    door_series, is_fireproof, has_thermo,
+                    ext_finish_group, int_finish_group,
+                    lock_brand, has_closer,
+                    delivery_mode, street_norm, district,
+                    amount_rub, prepay_rub,
                     amt_formula, client_key, order_key,
                 )
             )
@@ -456,9 +632,14 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             order_date, ready_date, order_month, contract_raw, contract_norm,
             fio_raw, fio_norm, client_type, address_raw, door_thickness,
             phone_raw, phone_norm, phone_kind, door_size, door_price,
-            ext_finish, int_finish, locks_config, amount_rub, prepay_rub,
+            ext_finish, int_finish, locks_config,
+            door_series, is_fireproof, has_thermo,
+            ext_finish_group, int_finish_group,
+            lock_brand, has_closer,
+            delivery_mode, street_norm, district,
+            amount_rub, prepay_rub,
             amount_formula, client_key, order_key
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         raw_to_insert,
     )

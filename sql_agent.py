@@ -34,7 +34,12 @@ SCHEMA_PROMPT = """Ты дата-аналитик SQLite для базы про�
 6) v_dq_summary (issue_code, severity, occurrences, years_affected, first_year, last_year)
 7) v_duplicates_audit (year, source_file, excel_row, order_date, contract_norm, amount_rub, prepay_rub, duplicate_of_row)
 8) v_reconciliation (year, naive_raw_sum_with_subtotals_and_dups, excluded_subtotals_sum, excluded_exact_dups_sum, clean_ssot_revenue)
-9) orders (order_id, source_year, order_date, ready_date, order_month, lead_time_days, contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct)
+9) v_product_doors (door_series, items_count, share_pct, total_revenue, avg_price, fireproof_cnt, thermo_cnt)
+10) v_product_finishes (side, finish_group, items_count, total_revenue, avg_price)
+11) v_product_locks (lock_brand, items_count, with_closer_cnt, closer_share_pct, total_revenue, avg_price)
+12) v_geography_districts (district, delivery_mode, items_count, share_pct, total_revenue, avg_price)
+13) v_geography_streets (street, district, items_count, unique_clients, total_revenue, avg_price)
+14) orders (order_id, source_year, order_date, ready_date, order_month, lead_time_days, contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct)
 
 Правила:
 - Только один SELECT (без ';', без INSERT/UPDATE/DELETE).
@@ -157,6 +162,14 @@ def _call_ollama(messages: list[dict[str, str]], *, json_mode: bool, num_predict
 
 def fallback_sql(question: str) -> tuple[str, str]:
     q = question.lower()
+    if any(w in q for w in ("замок", "замк", "доводчик", "меттем", "апекс")):
+        return "Популярные замки", "SELECT * FROM v_product_locks"
+    if any(w in q for w in ("отделк", "лдсп", "мдф", "ral", "цвет")):
+        return "Популярные отделки", "SELECT * FROM v_product_finishes LIMIT 25"
+    if any(w in q for w in ("толщин", "двер", "серия", "противопож", "термо")):
+        return "Серии и толщины дверей", "SELECT * FROM v_product_doors"
+    if any(w in q for w in ("улиц", "район", "географ", "самовывоз", "черепов")):
+        return "Районы Череповца и самовывоз", "SELECT * FROM v_geography_districts"
     if any(w in q for w in ("предопл", "аванс")):
         return "Доля предоплаты по годам", "SELECT * FROM v_prepayment_yearly"
     if any(w in q for w in ("месяц", "сезон", "помесяч")):

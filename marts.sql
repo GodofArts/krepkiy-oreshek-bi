@@ -8,6 +8,11 @@ DROP VIEW IF EXISTS v_client_yearly;
 DROP VIEW IF EXISTS v_dq_summary;
 DROP VIEW IF EXISTS v_duplicates_audit;
 DROP VIEW IF EXISTS v_reconciliation;
+DROP VIEW IF EXISTS v_product_doors;
+DROP VIEW IF EXISTS v_product_finishes;
+DROP VIEW IF EXISTS v_product_locks;
+DROP VIEW IF EXISTS v_geography_districts;
+DROP VIEW IF EXISTS v_geography_streets;
 
 -- 1. Годовая аналитика (выручка, заказы, заказчики, средний чек, дубли)
 CREATE VIEW v_yearly_kpi AS
@@ -169,3 +174,96 @@ SELECT
 FROM raw_rows
 GROUP BY source_year
 ORDER BY source_year;
+
+-- 9. Продуктовая аналитика: серии / толщины дверей
+CREATE VIEW v_product_doors AS
+WITH total AS (
+    SELECT COUNT(*) AS all_cnt
+    FROM raw_rows
+    WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+)
+SELECT
+    door_series,
+    COUNT(*) AS items_count,
+    ROUND(100.0 * COUNT(*) / NULLIF((SELECT all_cnt FROM total), 0), 1) AS share_pct,
+    ROUND(SUM(COALESCE(amount_rub, 0)), 2) AS total_revenue,
+    ROUND(AVG(CASE WHEN amount_rub > 0 THEN amount_rub END), 2) AS avg_price,
+    SUM(is_fireproof) AS fireproof_cnt,
+    SUM(has_thermo) AS thermo_cnt
+FROM raw_rows
+WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+GROUP BY door_series
+ORDER BY items_count DESC;
+
+-- 10. Продуктовая аналитика: популярные наружные и внутренние отделки
+CREATE VIEW v_product_finishes AS
+SELECT
+    'Наружная' AS side,
+    ext_finish_group AS finish_group,
+    COUNT(*) AS items_count,
+    ROUND(SUM(COALESCE(amount_rub, 0)), 2) AS total_revenue,
+    ROUND(AVG(CASE WHEN amount_rub > 0 THEN amount_rub END), 2) AS avg_price
+FROM raw_rows
+WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+GROUP BY ext_finish_group
+UNION ALL
+SELECT
+    'Внутренняя' AS side,
+    int_finish_group AS finish_group,
+    COUNT(*) AS items_count,
+    ROUND(SUM(COALESCE(amount_rub, 0)), 2) AS total_revenue,
+    ROUND(AVG(CASE WHEN amount_rub > 0 THEN amount_rub END), 2) AS avg_price
+FROM raw_rows
+WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+GROUP BY int_finish_group
+ORDER BY side, items_count DESC;
+
+-- 11. Продуктовая аналитика: бренды замков и доля доводчиков
+CREATE VIEW v_product_locks AS
+SELECT
+    lock_brand,
+    COUNT(*) AS items_count,
+    SUM(has_closer) AS with_closer_cnt,
+    ROUND(100.0 * SUM(has_closer) / NULLIF(COUNT(*), 0), 1) AS closer_share_pct,
+    ROUND(SUM(COALESCE(amount_rub, 0)), 2) AS total_revenue,
+    ROUND(AVG(CASE WHEN amount_rub > 0 THEN amount_rub END), 2) AS avg_price
+FROM raw_rows
+WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+GROUP BY lock_brand
+ORDER BY items_count DESC;
+
+-- 12. География: районы Череповца и самовывоз
+CREATE VIEW v_geography_districts AS
+WITH total AS (
+    SELECT COUNT(*) AS all_cnt
+    FROM raw_rows
+    WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+)
+SELECT
+    district,
+    delivery_mode,
+    COUNT(*) AS items_count,
+    ROUND(100.0 * COUNT(*) / NULLIF((SELECT all_cnt FROM total), 0), 1) AS share_pct,
+    ROUND(SUM(COALESCE(amount_rub, 0)), 2) AS total_revenue,
+    ROUND(AVG(CASE WHEN amount_rub > 0 THEN amount_rub END), 2) AS avg_price
+FROM raw_rows
+WHERE row_type = 'order_item' AND is_exact_duplicate = 0
+GROUP BY district, delivery_mode
+ORDER BY items_count DESC;
+
+-- 13. География: топ улиц Череповца (только адреса с установкой/доставкой)
+CREATE VIEW v_geography_streets AS
+SELECT
+    street_norm AS street,
+    district,
+    COUNT(*) AS items_count,
+    COUNT(DISTINCT client_key) AS unique_clients,
+    ROUND(SUM(COALESCE(amount_rub, 0)), 2) AS total_revenue,
+    ROUND(AVG(CASE WHEN amount_rub > 0 THEN amount_rub END), 2) AS avg_price
+FROM raw_rows
+WHERE row_type = 'order_item'
+  AND is_exact_duplicate = 0
+  AND delivery_mode = 'Установка / доставка'
+  AND street_norm NOT IN ('Не указано', 'Прочие адреса')
+GROUP BY street_norm, district
+ORDER BY items_count DESC;

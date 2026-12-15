@@ -72,7 +72,9 @@
     <nav>
       <button class="tab active" data-view="overview">Обзор и динамика</button>
       <button class="tab" data-view="clients">Клиенты и предоплата</button>
-      <button class="tab" data-view="dq">Качество данных и аудит</button>
+      <button class="tab" data-view="product">Продукт и география</button>
+      <button class="tab" data-view="crm">Поиск клиента (CRM)</button>
+      <button class="tab" data-view="dq">Качество данных</button>
       <button class="tab" data-view="agent">SQL-Агент (витрины)</button>
     </nav>
   </header>
@@ -113,6 +115,41 @@
       </div>
     </section>
 
+    <section class="view" id="view-product">
+      <div class="panel">
+        <h2>Серии и толщины дверей (v_product_doors)</h2>
+        <div class="table-wrap" id="tbl-doors"></div>
+      </div>
+      <div class="panel">
+        <h2>Бренды замков и доля доводчиков (v_product_locks)</h2>
+        <div class="table-wrap" id="tbl-locks"></div>
+      </div>
+      <div class="panel">
+        <h2>Популярные наружные и внутренние отделки (v_product_finishes)</h2>
+        <div class="table-wrap" id="tbl-finishes"></div>
+      </div>
+      <div class="panel">
+        <h2>Районы Череповца и самовывоз (v_geography_districts)</h2>
+        <div class="table-wrap" id="tbl-districts"></div>
+      </div>
+      <div class="panel">
+        <h2>Топ-30 улиц Череповца с установкой (v_geography_streets)</h2>
+        <div class="table-wrap" id="tbl-streets"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-crm">
+      <div class="panel">
+        <h2>Быстрый поиск клиента и истории двери (локальная мини-CRM)</h2>
+        <form class="ask-form" id="crm-form">
+          <input id="crm-input" type="text" placeholder="Введите телефон (можно последние 4 цифры), ФИО, улицу или № договора..." required />
+          <button class="btn" id="crm-btn" type="submit">Найти</button>
+        </form>
+        <div id="crm-status" class="kpi-sub" style="margin-bottom:10px;">Поиск работает строго локально по SQLite БД (2015–2023).</div>
+        <div class="table-wrap" id="tbl-crm"></div>
+      </div>
+    </section>
+
     <section class="view" id="view-dq">
       <div class="panel">
         <h2>Сверка с сырым Excel: сколько бы «наврала» наивная сумма (v_reconciliation)</h2>
@@ -135,6 +172,8 @@
           <button class="chip" type="button">Топ-5 самых прибыльных месяцев за все годы</button>
           <button class="chip" type="button">В каком году была самая высокая доля предоплаты?</button>
           <button class="chip" type="button">Сравни B2C и B2B по повторным заказам и LTV</button>
+          <button class="chip" type="button">Какие серии дверей самые популярные и доходные?</button>
+          <button class="chip" type="button">В каких районах Череповца больше всего установок и какая доля самовывоза?</button>
           <button class="chip" type="button">Сколько выручки отсекли из-за итогов Excel и дублей по годам?</button>
         </div>
         <form class="ask-form" id="ask-form">
@@ -320,6 +359,19 @@
       renderTable("tbl-monthly", rows);
     });
 
+    document.getElementById("crm-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = document.getElementById("crm-input").value.trim();
+      if (!q) return;
+      const status = document.getElementById("crm-status");
+      status.textContent = "Ищу...";
+      const res = await fetch("/api/search?q=" + encodeURIComponent(q));
+      const data = await res.json();
+      status.textContent = `Найдено записей: ${data.count} (показано до 50 свежих)`;
+      const cols = ["year", "order_date", "contract", "fio", "phone_norm", "address", "door_series", "door_size", "ext_finish", "int_finish", "locks_config", "amount_rub", "prepay_rub"];
+      renderTable("tbl-crm", data.results, cols);
+    });
+
     fetch("/api/overview").then((r) => r.json()).then((d) => {
       DATA = d;
       document.getElementById("model-pill").textContent = d.model;
@@ -330,6 +382,11 @@
       renderTable("tbl-client-summary", d.client_summary);
       renderTable("tbl-client-yearly", d.client_yearly);
       renderTable("tbl-prepay", d.prepay);
+      renderTable("tbl-doors", d.product_doors);
+      renderTable("tbl-locks", d.product_locks);
+      renderTable("tbl-finishes", d.product_finishes);
+      renderTable("tbl-districts", d.geo_districts);
+      renderTable("tbl-streets", d.geo_streets);
       renderTable("tbl-recon", d.reconciliation);
       renderTable("tbl-dq", d.dq_summary);
       renderTable("tbl-dups", d.dups_audit);

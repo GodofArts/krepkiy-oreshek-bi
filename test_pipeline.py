@@ -79,8 +79,31 @@ def test_excel_report_export(tmp_path: Path) -> None:
     assert out_xlsx.exists()
     wb = load_workbook(out_xlsx)
     assert "Годовая сводка" in wb.sheetnames
+    assert "Серии дверей" in wb.sheetnames
+    assert "Улицы Череповца" in wb.sheetnames
     assert "Сверка с сырым Excel" in wb.sheetnames
     wb.close()
+
+
+def test_product_geography_normalizers_and_crm_search(tmp_path: Path) -> None:
+    assert etl.normalize_door_series("д=60 прот") == ("Д=60 Противопожарная", 1, 0)
+    assert etl.normalize_door_series("д=100 с терморазрывом") == ("Д=100 Терморазрыв", 0, 1)
+    assert etl.normalize_finish_group("К-03 RAL 8017") == "RAL 8017"
+    assert etl.normalize_finish_group("ЛДСП Дуб Паллада", is_internal=True) == "ЛДСП"
+    assert etl.normalize_lock_brand("Меттем 3х риг, доводчик") == ("Меттем", 1)
+    assert etl.normalize_street_and_delivery("без уст/без дост")[0] == "Самовывоз / без установки"
+    assert etl.normalize_street_and_delivery("пр. Победы 45, кв 12") == ("Установка / доставка", "пр. Победы", "Заягорбский")
+
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    by_phone = dashboard.search_clients("2233", db_path=db_path)
+    assert len(by_phone) >= 2
+    by_street = dashboard.search_clients("Победы", db_path=db_path)
+    assert any(r["contract"] == "102" for r in by_street)
 
 
 def test_readonly_sql_guard_blocks_mutations() -> None:
