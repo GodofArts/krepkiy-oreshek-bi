@@ -1,3 +1,6 @@
+import json
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -6,6 +9,7 @@ from openpyxl import Workbook, load_workbook
 
 import dashboard
 import etl
+import mcp_server
 import report_excel
 import sql_agent
 
@@ -190,3 +194,62 @@ def test_lie_detector_catches_hallucinated_numbers() -> None:
     hallucinated = sql_agent.verify_reply_numbers("В 2019 году выручка составила 99 500 000 ₽ по 295 заказам.", rows)
     assert hallucinated["verified"] is False
     assert "99 500 000" in hallucinated["suspicious_numbers"]
+
+
+def test_mcp_server_protocol_and_safety(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    # 1) Проверка протокола MCP через реальный Stdio (stdin -> stdout)
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_marts", "arguments": {}}},
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "query_readonly", "arguments": {"sql": "SELECT year, total_revenue FROM v_yearly_kpi"}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "query_readonly", "arguments": {"sql": "DELETE FROM orders"}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {"name": "query_readonly", "arguments": {"sql": "SELECT * FROM clients"}},
+        },
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", str(Path(mcp_server.__file__)), str(db_path)],
+        input="\n".join(json.dumps(m) for m in messages) + "\n",
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    )
+    responses = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+    assert len(responses) == 6  # уведомление без id не генерирует ответ
+    assert responses[0]["result"]["serverInfo"]["name"] == "krepkiy-oreshek-readonly"
+    tool_names = [t["name"] for t in responses[1]["result"]["tools"]]
+    assert tool_names == ["list_marts", "query_readonly"]
+
+    marts = json.loads(responses[2]["result"]["content"][0]["text"])
+    assert any(m["view"] == "v_yearly_kpi" for m in marts)
+
+    kpi_data = json.loads(responses[3]["result"]["content"][0]["text"])
+    assert kpi_data["row_count"] >= 1
+    assert responses[3]["result"]["isError"] is False
+
+    # DELETE и доступ к таблице clients (PII) обязаны блокироваться
+    assert responses[4]["result"]["isError"] is True
+    assert responses[5]["result"]["isError"] is True
+
