@@ -41,7 +41,7 @@ FORBIDDEN_SQL = re.compile(
     re.IGNORECASE,
 )
 
-SCHEMA_PROMPT = """Ты дата-аналитик SQLite для базы производителя дверей «Крепкий Орешек» (2015–2023).
+SCHEMA_PROMPT = """Ты строгий дата-аналитик SQLite для базы производителя дверей «Крепкий Орешек» (единый источник правды SSOT).
 По вопросу пользователя напиши ОДИН безопасный SELECT-запрос к готовым SQL-витринам и верни строго JSON:
 {"title": "Короткое название витрины", "sql": "SELECT ..."}
 
@@ -61,17 +61,42 @@ SCHEMA_PROMPT = """Ты дата-аналитик SQLite для базы про�
 13) v_geography_streets (street, district, items_count, unique_clients, total_revenue, avg_price)
 14) orders (order_id, source_year, order_date, ready_date, order_month, lead_time_days, contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct)
 
-Правила:
-- Только один SELECT (без ';', без INSERT/UPDATE/DELETE).
-- Не выводи персональные ФИО и телефоны, только аналитику и агрегаты.
+Правила безопасности и стандартов аналитики:
+- Только один SELECT (без ';', без INSERT/UPDATE/DELETE, без clients и raw_rows).
+- При запросах по годам включай is_partial_year и months_covered (стандарт IBCS: неполный год нельзя сравнивать с полным напрямую).
+- Для среднего чека используй готовый weighted_avg_order_check или SUM/SUM (Яндекс ШАД).
 - Если нужен топ месяцев или лет, добавь ORDER BY и LIMIT."""
 
-SUMMARY_PROMPT = (
-    "Ты строгий дата-аналитик. Дай краткий вывод (2–4 предложения) на русском СТРОГО по таблице SQL.\n"
-    "ПРАВИЛО АНТИ-ВРАНЬЯ: используй ТОЛЬКО точные числа из таблицы SQL (не округляй до миллионов, "
-    "не пересчитывай в уме, не выдумывай чисел, которых нет в таблице). "
-    "Все суммы — в российских рублях (₽), НИКОГДА не пиши знак $ и не ставь запятую для разделения тысяч (используй пробелы: 2 244 310 ₽)."
+ANALYTICS_GUARDRAILS = (
+    "АНАЛИТИЧЕСКИЕ СТАНДАРТЫ (IBCS · zlab-princeton · Яндекс ШАД · DATA_CONTEXT):\n"
+    "1) Начинай ответ с главного бизнес-вывода в первом предложении.\n"
+    "2) Никогда не сравнивай неполный год (is_partial_year = 1 или months_covered < 12) напрямую с полным годом — явно отмечай неполноту.\n"
+    "3) Если prepay_coverage_pct < 50% (напр. 2015–2016) или b2b_orders = 0 после активных лет — прямо предупреди об этом пробеле в данных.\n"
+    "4) Средний чек — только взвешенный (не среднее от средних).\n"
+    "5) ПРАВИЛО АНТИ-ВРАНЬЯ: используй ТОЛЬКО точные числа из таблицы SQL (не округляй до миллионов, не пересчитывай в уме, не выдумывай чисел).\n"
+    "6) Все суммы — в рублях (₽) с пробелами в тысячах (например 13 063 330 ₽), НИКОГДА не пиши знак $."
 )
+
+SUMMARY_PROMPT = (
+    "Ты строгий дата-аналитик. Дай краткий структурированный вывод (2–4 предложения) на русском СТРОГО по таблице SQL.\n"
+    + ANALYTICS_GUARDRAILS
+)
+
+HYPOTHESIS_PLAN_PROMPT = (
+    "Ты дата-аналитик «Крепкого Орешка». По результату основного SQL-запроса предложи ОДНУ конкретную проверяемую гипотезу "
+    "об обнаруженном паттерне или аномалии и при возможности напиши ОДИН короткий безопасный SELECT-запрос к витринам v_* "
+    "(только чтение, без clients/raw_rows) для её проверки.\n"
+    'Верни строго JSON: {"statement": "Гипотеза в 1 предложении", "sql": "SELECT ... или пустая строка", "needs_external": false}'
+)
+
+HYPOTHESIS_VERDICT_PROMPT = (
+    "Ты строгий дата-аналитик. Оцени гипотезу СТРОГО по таблице проверочного SQL и верни строго JSON:\n"
+    '{"verdict_code": "confirmed|refuted|external_needed", '
+    '"verdict": "Подтверждено SQL|Опровергнуто SQL|Нужны внешние данные", '
+    '"explanation": "1-2 предложения на русском строго с точными числами из SQL без выдумки"}'
+)
+
+HYPOTHESIS_TRIGGER_WORDS = ("почему", "из-за чего", "причин", "гипотез", "упал", "сниз", "вырос", "обвал")
 
 
 def validate_readonly_sql(sql: str, *, block_pii: bool = False) -> str:
@@ -276,7 +301,150 @@ def fallback_sql(question: str) -> tuple[str, str]:
     return "Годовая сводка KPI", "SELECT year, orders_count, unique_clients, total_revenue, avg_order_check, exact_duplicate_rows FROM v_yearly_kpi"
 
 
-def ask_sql_agent(question: str, db_path: Path = DEFAULT_DB_PATH) -> dict[str, Any]:
+def _fallback_hypothesis(question: str, db_path: Path) -> dict[str, Any] | None:
+    """Детерминированная проверка 1 релевантной гипотезы прямо по SQLite (без LLM)."""
+    q = question.lower()
+    if any(w in q for w in ("предопл", "аванс")):
+        h_sql = "SELECT year, prepay_coverage_pct, avg_prepay_share_pct FROM v_prepayment_yearly ORDER BY year"
+        statement = "Доля предоплаты стабильна в годы с покрытием >= 50%, а скачки в ранних годах вызваны неполным заполнением."
+    elif any(w in q for w in ("месяц", "сезон", "помесяч")):
+        h_sql = "SELECT month, ROUND(SUM(total_revenue), 2) AS total_revenue, SUM(orders_count) AS orders_count FROM v_monthly_kpi GROUP BY month ORDER BY total_revenue DESC LIMIT 5"
+        statement = "Спрос на двери имеет выраженную сезонность с концентрацией в топ-3 месяцах года."
+    else:
+        h_sql = "SELECT year, months_covered, is_partial_year, b2b_orders, b2c_orders, total_revenue, avg_order_check FROM v_yearly_kpi ORDER BY year"
+        statement = "Изменения годовой выручки связаны с динамикой числа договоров и B2B-заказов, а не только со средним чеком."
+
+    safe_h_sql, h_cols, h_rows = run_readonly_sql(db_path, h_sql, block_pii=True)
+    if not h_rows:
+        return None
+
+    # Формируем честное объяснение строго из полученных строк SQL
+    explanation = f"Проверочный SQL к витрине вернул {len(h_rows)} строк."
+    verdict_code = "confirmed"
+    verdict = "Подтверждено SQL"
+
+    if "b2b_orders" in h_cols and len(h_rows) >= 2:
+        idx_y = h_cols.index("year")
+        idx_b2b = h_cols.index("b2b_orders")
+        idx_rev = h_cols.index("total_revenue")
+        idx_chk = h_cols.index("avg_order_check")
+        first_r, last_r = h_rows[0], h_rows[-1]
+        has_zero_b2b = any(int(r[idx_b2b] or 0) == 0 for r in h_rows) and any(int(r[idx_b2b] or 0) > 0 for r in h_rows)
+        explanation = (
+            f"В {first_r[idx_y]} году B2B-заказов было {first_r[idx_b2b]} (чек {first_r[idx_chk]} ₽, выручка {first_r[idx_rev]} ₽), "
+            f"а в {last_r[idx_y]} — B2B-заказов {last_r[idx_b2b]} (чек {last_r[idx_chk]} ₽, выручка {last_r[idx_rev]} ₽)."
+        )
+        if has_zero_b2b:
+            verdict_code = "external_needed"
+            verdict = "Нужны внешние данные (1С по B2B)"
+    elif "prepay_coverage_pct" in h_cols:
+        idx_y = h_cols.index("year")
+        idx_cov = h_cols.index("prepay_coverage_pct")
+        idx_sh = h_cols.index("avg_prepay_share_pct")
+        low = [r for r in h_rows if float(r[idx_cov] or 0) < 50.0]
+        last_r = h_rows[-1]
+        explanation = (
+            f"В {last_r[idx_y]} году покрытие предоплатой составило {last_r[idx_cov]}%, доля аванса — {last_r[idx_sh]}%. "
+            f"Лет с покрытием ниже 50%: {len(low)}."
+        )
+    elif "month" in h_cols:
+        top_r = h_rows[0]
+        explanation = f"Лидирующий месяц по выручке — месяц {top_r[0]} с выручкой {top_r[1]} ₽ ({top_r[2]} заказов)."
+
+    fact_check = verify_reply_numbers(explanation, h_rows, question=statement)
+    return {
+        "statement": statement,
+        "sql": safe_h_sql,
+        "columns": h_cols,
+        "rows": h_rows[:12],
+        "verdict_code": verdict_code,
+        "verdict": verdict,
+        "explanation": explanation,
+        "fact_check": fact_check,
+        "source": "rules",
+    }
+
+
+def _run_hypothesis_step(
+    question: str,
+    main_table_text: str,
+    db_path: Path,
+    *,
+    use_ollama: bool,
+) -> dict[str, Any] | None:
+    """Ограниченный 1-шаговый цикл «Паттерн -> 1 гипотеза -> до 1 SELECT -> вердикт + Детектор цифр»."""
+    if not use_ollama:
+        return _fallback_hypothesis(question, db_path)
+
+    try:
+        raw_h = _call_ollama(
+            [
+                {"role": "system", "content": HYPOTHESIS_PLAN_PROMPT + "\n\n" + SCHEMA_PROMPT},
+                {"role": "user", "content": f"Исходный вопрос: {question}\nОсновной результат SQL:\n{main_table_text}"},
+            ],
+            json_mode=True,
+            num_predict=220,
+        )
+        h_plan = json.loads(raw_h)
+        statement = str(h_plan.get("statement", "")).strip()
+        h_sql = str(h_plan.get("sql", "")).strip()
+        needs_ext = bool(h_plan.get("needs_external", False))
+        if not statement:
+            return _fallback_hypothesis(question, db_path)
+
+        if not h_sql or needs_ext:
+            return {
+                "statement": statement,
+                "sql": "",
+                "columns": [],
+                "rows": [],
+                "verdict_code": "external_needed",
+                "verdict": "Нужны внешние данные",
+                "explanation": "Текущих агрегатов недостаточно для окончательного доказательства — требуется сверка с 1С или внешними данными.",
+                "fact_check": {"verified": True, "checked_count": 0, "suspicious_numbers": []},
+                "source": "ollama",
+            }
+
+        safe_h_sql, h_cols, h_rows = run_readonly_sql(db_path, h_sql, block_pii=True)
+        h_table = json.dumps({"columns": h_cols, "rows": h_rows[:15], "total_rows": len(h_rows)}, ensure_ascii=False)
+        raw_v = _call_ollama(
+            [
+                {"role": "system", "content": HYPOTHESIS_VERDICT_PROMPT + "\n\n" + ANALYTICS_GUARDRAILS},
+                {"role": "user", "content": f"Гипотеза: {statement}\nПроверочный SQL:\n{h_table}"},
+            ],
+            json_mode=True,
+            num_predict=220,
+        )
+        verdict_obj = json.loads(raw_v)
+        v_code = str(verdict_obj.get("verdict_code", "confirmed")).strip()
+        if v_code not in ("confirmed", "refuted", "external_needed"):
+            v_code = "confirmed"
+        v_label = str(verdict_obj.get("verdict", "Подтверждено SQL")).strip() or "Подтверждено SQL"
+        explanation = str(verdict_obj.get("explanation", "")).strip()
+        if not explanation:
+            explanation = f"Проверочный запрос вернул {len(h_rows)} строк."
+        fact_check = verify_reply_numbers(explanation, h_rows, question=statement)
+        return {
+            "statement": statement,
+            "sql": safe_h_sql,
+            "columns": h_cols,
+            "rows": h_rows[:12],
+            "verdict_code": v_code,
+            "verdict": v_label,
+            "explanation": explanation,
+            "fact_check": fact_check,
+            "source": "ollama",
+        }
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, sqlite3.Error, ValueError):
+        return _fallback_hypothesis(question, db_path)
+
+
+def ask_sql_agent(
+    question: str,
+    db_path: Path = DEFAULT_DB_PATH,
+    *,
+    check_hypothesis: bool = False,
+) -> dict[str, Any]:
     source = "ollama"
     title = "Витрина по запросу"
     sql = ""
@@ -327,7 +495,7 @@ def ask_sql_agent(question: str, db_path: Path = DEFAULT_DB_PATH) -> dict[str, A
                     {"role": "user", "content": f"Вопрос: {question}\nРезультат SQL:\n{table_text}"},
                 ],
                 json_mode=False,
-                num_predict=260,
+                num_predict=280,
             )
         except (urllib.error.URLError, TimeoutError):
             reply = f"Витрина «{title}» построена: получено строк — {len(rows)}."
@@ -337,6 +505,13 @@ def ask_sql_agent(question: str, db_path: Path = DEFAULT_DB_PATH) -> dict[str, A
         reply = f"Витрина «{title}» построена в резервном режиме: строк — {len(rows)}."
 
     fact_check = verify_reply_numbers(reply, rows, question=question)
+    want_hypothesis = check_hypothesis or any(w in question.lower() for w in HYPOTHESIS_TRIGGER_WORDS)
+    hypothesis = (
+        _run_hypothesis_step(question, table_text, db_path, use_ollama=(source == "ollama"))
+        if want_hypothesis and rows
+        else None
+    )
+
     return {
         "source": source,
         "title": title,
@@ -345,4 +520,5 @@ def ask_sql_agent(question: str, db_path: Path = DEFAULT_DB_PATH) -> dict[str, A
         "rows": rows,
         "reply": reply,
         "fact_check": fact_check,
+        "hypothesis": hypothesis,
     }

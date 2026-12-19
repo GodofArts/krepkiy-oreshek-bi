@@ -9,8 +9,10 @@ from openpyxl import Workbook, load_workbook
 
 import dashboard
 import etl
+import insights
 import mcp_server
 import report_excel
+import snapshot_export
 import sql_agent
 
 
@@ -290,5 +292,120 @@ def test_sqlite_engine_authorizer_hardening_and_row_cap(tmp_path: Path) -> None:
         "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 500) SELECT x FROM cnt LIMIT 999999",
     )
     assert len(capped) == 100
+
+
+def test_insights_dynamic_period_ibcs_comparable_and_hypotheses(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    ov = dashboard.get_overview_payload(db_path)
+    ins = ov["insights"]
+    assert ins["period"]["min_year"] == 2019
+    assert ins["period"]["max_year"] == 2020
+    assert ins["period"]["label"] == "2019–2020"
+    assert ins["period"]["partial_year"] == 2020
+    assert ins["trust_passport"]["privacy_status"].startswith("0% ПДн")
+    for key in ("yearly", "monthly", "clients", "prepay", "product", "geography"):
+        assert ins["chart_titles"][key]["title"]
+        assert ins["chart_titles"][key]["subtitle"]
+    assert len(ins["executive_takeaways"]) >= 2
+    assert len(ins["hypotheses"]) >= 1
+    assert ins["hypotheses"][0]["verdict_code"] in {"confirmed", "refuted", "external_needed"}
+
+
+def test_snapshot_html_export_offline_and_zero_pii(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    snap_path = tmp_path / "snapshot.html"
+    snapshot_export.export_snapshot_html(db_path, snap_path)
+    assert snap_path.exists()
+    html = snap_path.read_text(encoding="utf-8")
+
+    # Встроенные данные есть, внешних CDN и live-вкладок нет
+    assert "window.__SNAPSHOT_DATA__" in html
+    assert "unpkg.com/leaflet" not in html
+    assert 'id="view-crm"' not in html
+    assert 'id="view-agent"' not in html
+
+    # Железная проверка приватности: 0% ФИО и телефонов из синтетических Excel
+    for pii_marker in ("Иванов", "Петров", "ООО СтройДом", "89211112233", "9211112233", "554433", "9219998877"):
+        assert pii_marker not in html
+
+
+def test_excel_executive_summary_live_formulas_and_charts(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    out_xlsx = tmp_path / "analytics.xlsx"
+    report_excel.export_analytics_workbook(db_path, out_xlsx)
+    wb = load_workbook(out_xlsx, data_only=False)
+    try:
+        assert wb.sheetnames[0] == "Сводка для руководителя"
+        ws_sum = wb["Сводка для руководителя"]
+        # Живые Excel-формулы на титульном листе (никаких хардкод-итогов!)
+        assert str(ws_sum["B6"].value).startswith("=SUM('Годовая сводка'!")
+        assert str(ws_sum["B9"].value).startswith("=IFERROR(")
+        # 3 встроенных «говорящих» графика
+        assert len(ws_sum._charts) == 3
+
+        # Живая строка Итого на листе «Годовая сводка»
+        ws_y = wb["Годовая сводка"]
+        last_row = ws_y.max_row
+        assert ws_y.cell(row=last_row, column=1).value == "Итого"
+        formulas_in_total = [
+            str(ws_y.cell(row=last_row, column=c).value or "")
+            for c in range(1, ws_y.max_column + 1)
+            if str(ws_y.cell(row=last_row, column=c).value or "").startswith("=")
+        ]
+        assert len(formulas_in_total) >= 5
+        # Нет ошибок формул и нет ПДн
+        all_text = "\n".join(
+            str(cell.value)
+            for s in wb.worksheets
+            for row in s.iter_rows()
+            for cell in row
+            if cell.value is not None
+        )
+        for bad in ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "Иванов", "Петров", "89211112233"):
+            assert bad not in all_text
+    finally:
+        wb.close()
+
+
+def test_sql_agent_hypothesis_check_readonly_and_fact_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    # Имитируем офлайн Ollama, чтобы проверить детерминированный безопасный цикл проверки гипотез
+    def _offline_ollama(*args, **kwargs):
+        raise TimeoutError("offline test")
+
+    monkeypatch.setattr(sql_agent, "_call_ollama", _offline_ollama)
+    res = sql_agent.ask_sql_agent(
+        "Почему изменилась выручка по годам?",
+        db_path=db_path,
+        check_hypothesis=True,
+    )
+    assert res["source"] == "rules"
+    assert res["fact_check"]["verified"] is True
+    assert res["hypothesis"] is not None
+    hyp = res["hypothesis"]
+    assert hyp["verdict_code"] in {"confirmed", "refuted", "external_needed"}
+    assert hyp["sql"].upper().startswith("SELECT")
+    assert hyp["fact_check"]["verified"] is True
+
 
 

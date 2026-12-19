@@ -3,319 +3,2132 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Крепкий Орешек · BI & SQL-Агент</title>
+  <meta name="theme-color" content="#f5f7fa" id="meta-theme-color" />
+  <title id="page-title">Крепкий Орешек · Управленческая аналитика</title>
+  <!-- LIVE_ONLY_START -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- LIVE_ONLY_END -->
   <style>
     :root {
-      --bg: #0b0e17; --card: #131829; --border: #252e4a; --accent: #7c5cff;
-      --cyan: #22d3ee; --green: #34d399; --amber: #fbbf24; --red: #f87171;
-      --text: #eef2ff; --muted: #94a3b8;
+      color-scheme: light;
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-alt: #edf1f7;
+      --border: #d5dde8;
+      --border-strong: #94a3b8;
+      --text: #101828;
+      --text-secondary: #344054;
+      --muted: #475467;
+      --primary: #1b76d2;
+      --primary-hover: #155ea8;
+      --primary-soft: #e8f1fb;
+      --bar-muted: #8cb4de;
+      --accent: #dc8969;
+      --accent-soft: #fdf1ec;
+      --indigo: #483e8c;
+      --good: #157f4b;
+      --good-bg: #ecfdf3;
+      --bad: #b42318;
+      --bad-bg: #fef3f2;
+      --warn: #b54708;
+      --warn-bg: #fffaeb;
+      --grid-line: #dce3ed;
+      --focus-ring: #1b76d2;
+      --radius: 6px;
+      --font: "Segoe UI", "Inter", Arial, Helvetica, sans-serif;
     }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0f141c;
+      --surface: #161d28;
+      --surface-alt: #1e2736;
+      --border: #2a3649;
+      --border-strong: #475569;
+      --text: #eef2f7;
+      --text-secondary: #cbd5e1;
+      --muted: #94a3b8;
+      --primary: #5aa4f0;
+      --primary-hover: #7bb7f4;
+      --primary-soft: rgba(90, 164, 240, 0.14);
+      --bar-muted: #3d628c;
+      --accent: #e49b7d;
+      --accent-soft: rgba(228, 155, 125, 0.14);
+      --indigo: #9489e0;
+      --good: #34d399;
+      --good-bg: rgba(52, 211, 153, 0.14);
+      --bad: #f87171;
+      --bad-bg: rgba(248, 113, 113, 0.14);
+      --warn: #fbbf24;
+      --warn-bg: rgba(251, 191, 36, 0.14);
+      --grid-line: #273347;
+      --focus-ring: #5aa4f0;
+    }
+
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
-    header {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-      padding: 16px 24px; background: #0f1424; border-bottom: 1px solid var(--border);
+    html { overflow-x: clip; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    .title { font-size: 19px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-    .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--cyan); }
-    nav { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--primary);
+      color: #fff;
+      padding: 8px 14px;
+      z-index: 100;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .skip-link:focus { left: 12px; top: 12px; }
+
+    button, select, input {
+      font-family: inherit;
+      touch-action: manipulation;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .num, .kpi-val, .factoid-val, td.is-num, svg text.num {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum";
+    }
+
+    /* Шапка — строгая инженерная иерархия */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+    }
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      text-wrap: balance;
+    }
+    .period-tag {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--primary);
+      background: var(--primary-soft);
+      padding: 2px 9px;
+      border-radius: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .snapshot-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--good);
+      background: var(--good-bg);
+      padding: 2px 9px;
+      border-radius: 4px;
+    }
+    .passport-line {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-secondary:hover {
+      background: var(--surface-alt);
+      border-color: var(--border-strong);
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+      border: 1px solid var(--primary);
+      border-radius: var(--radius);
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, opacity 0.15s ease;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:disabled { opacity: 0.55; cursor: wait; }
+
+    /* Навигация вкладок */
+    .nav-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+    }
+    .nav-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+    }
     .tab {
-      background: var(--card); color: var(--muted); border: 1px solid var(--border);
-      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 600;
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 11px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.15s ease, border-color 0.15s ease;
     }
-    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-bottom: 22px; }
-    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
-    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .kpi-val { font-size: 26px; font-weight: 700; margin: 6px 0 4px; }
-    .kpi-sub { font-size: 12px; color: var(--muted); }
-    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-bottom: 18px; }
-    .panel h2 { margin: 0 0 14px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .tab:hover { color: var(--text); }
+    .tab.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+
+    main.wrap {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    /* Верхний стратегический ряд: KPI */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--primary);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      min-width: 0;
+    }
+    .kpi.kpi-accent { border-top-color: var(--accent); }
+    .kpi-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--text);
+      margin: 6px 0 4px;
+      line-height: 1.2;
+      letter-spacing: -0.015em;
+    }
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .delta-pos { color: var(--good); font-weight: 700; }
+    .delta-neg { color: var(--bad); font-weight: 700; }
+
+    /* Лента «Главные выводы и предупреждения» */
+    .brief-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .brief-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 18px;
+    }
+    .brief-title {
+      margin: 0 0 10px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .takeaway-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 8px;
+    }
+    .takeaway-item {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+      padding-left: 11px;
+      border-left: 3px solid var(--primary);
+    }
+    .takeaway-item strong { color: var(--text); }
+    .warn-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 8px;
+    }
+    .warn-item {
+      font-size: 12.5px;
+      color: var(--warn);
+      background: var(--warn-bg);
+      padding: 8px 10px;
+      border-radius: 4px;
+      line-height: 1.4;
+    }
+
+    /* Панели и графики (zlab-princeton: вывод в заголовке + подзаголовок) */
     .view { display: none; }
     .view.active { display: block; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .panel-titles { min-width: 0; flex: 1; }
+    .panel h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.35;
+      text-wrap: balance;
+    }
+    .panel-sub {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .panel-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .seg-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .seg-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: none;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    select, input[type="text"], input[type="number"], input[type="date"] {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 7px 10px;
+      font-size: 13.5px;
+    }
+    select option {
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    /* Векторные графики SVG */
+    .chart-box { width: 100%; overflow: hidden; }
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      font-family: var(--font);
+    }
+    .chart-svg .grid-line {
+      stroke: var(--grid-line);
+      stroke-dasharray: 3 3;
+      stroke-width: 1;
+    }
+    .chart-svg .axis-line {
+      stroke: var(--border-strong);
+      stroke-width: 1;
+    }
+    .chart-svg .axis-label {
+      fill: var(--muted);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .chart-svg .bar-val {
+      fill: var(--text);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .chart-svg .bar-clickable { cursor: pointer; transition: opacity 0.15s ease; }
+    .chart-svg .bar-clickable:hover { opacity: 0.85; }
+    .chart-caption {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .legend-inline {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+    .legend-swatch {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      margin-right: 5px;
+      vertical-align: -1px;
+    }
+
+    /* Плавающий тултип графиков */
+    #chart-tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 200;
+      background: var(--text);
+      color: var(--surface);
+      padding: 8px 11px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      max-width: 280px;
+      box-shadow: 0 4px 14px rgba(16, 24, 40, 0.22);
+      display: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Блок «Паттерны и проверенные гипотезы» */
+    .hypo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 12px;
+    }
+    .hypo-card {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hypo-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .hypo-pattern {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .hypo-q {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .hypo-ev {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+    .verdict-pill {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    .verdict-confirmed { background: var(--good-bg); color: var(--good); }
+    .verdict-refuted { background: var(--bad-bg); color: var(--bad); }
+    .verdict-external_needed { background: var(--warn-bg); color: var(--warn); }
+
+    /* Парные фактоиды B2C vs B2B (Бюро Горбунова) */
+    .factoid-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .factoid {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      background: var(--surface-alt);
+    }
+    .factoid.is-b2b { border-left-color: var(--accent); }
+    .factoid-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .factoid-name { font-size: 15px; font-weight: 700; }
+    .factoid-share { font-size: 13px; font-weight: 700; color: var(--primary); }
+    .factoid.is-b2b .factoid-share { color: var(--accent); }
+    .factoid-val { font-size: 22px; font-weight: 700; margin: 4px 0 8px; }
+    .factoid-meta {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .factoid-meta strong { display: block; color: var(--text); font-size: 13.5px; }
+
+    /* Таблицы (zlab-princeton + Бюро Горбунова: БЕЗ вертикальных линий) */
     .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
-    th:first-child, td:first-child { text-align: left; }
-    th { color: var(--muted); font-weight: 600; background: #101525; position: sticky; top: 0; }
-    tr:hover td { background: rgba(124,92,255,0.08); }
-    select, input {
-      background: #0d1220; color: var(--text); border: 1px solid var(--border);
-      border-radius: 9px; padding: 8px 12px; font-size: 14px;
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
     }
-    .bar-chart { width: 100%; height: 240px; display: block; }
-    #cherepovets-map { width: 100%; height: 460px; border-radius: 12px; border: 1px solid var(--border); background: #0d1220; }
-    .map-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 12px; color: var(--muted); }
-    .map-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
-    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
-    .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-    .ask-form { display: flex; gap: 10px; margin-bottom: 12px; }
-    .ask-form input { flex: 1; }
-    .btn {
-      background: linear-gradient(135deg, var(--accent), #5b3df5); color: #fff;
-      border: none; border-radius: 9px; padding: 9px 18px; font-weight: 600; cursor: pointer;
+    th, td {
+      padding: 9px 11px;
+      border-bottom: 1px solid var(--border);
+      border-left: none;
+      border-right: none;
+      text-align: left;
+      white-space: nowrap;
     }
-    .btn:disabled { opacity: 0.55; cursor: wait; }
-    .btn-ghost { background: #101525; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-    .chip { background: #101525; color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
-    .chip:hover { border-color: var(--cyan); }
-    .badge-ok { display: inline-block; background: rgba(52,211,153,0.15); color: var(--green); border: 1px solid rgba(52,211,153,0.4); padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; }
-    .badge-warn { display: inline-block; background: rgba(248,113,113,0.15); color: var(--red); border: 1px solid rgba(248,113,113,0.4); padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; }
-    pre.sql { background: #090c14; border: 1px solid var(--border); border-radius: 10px; padding: 12px; overflow-x: auto; font-size: 12px; color: var(--cyan); }
-    .reply-box { background: #0f1526; border-left: 3px solid var(--accent); padding: 12px 14px; border-radius: 8px; margin: 12px 0; line-height: 1.5; white-space: pre-wrap; }
+    th.is-num, td.is-num { text-align: right; }
+    thead th {
+      background: var(--surface-alt);
+      color: var(--text);
+      font-weight: 700;
+      border-bottom: 2px solid var(--border-strong);
+      position: sticky;
+      top: 0;
+    }
+    .sort-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    th.is-num .sort-btn { justify-content: flex-end; width: 100%; }
+    .sort-ind { font-size: 10px; color: var(--primary); }
+    tbody tr:hover td { background: var(--primary-soft); }
+    tbody tr.is-highlight td { font-weight: 700; }
+
+    /* Кросс-фильтр баннер */
+    .cross-filter {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      background: var(--primary-soft);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: var(--radius);
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .cross-filter.visible { display: flex; flex-wrap: wrap; }
+
+    /* Карта и формы CRM / SQL-агента */
+    #cherepovets-map {
+      width: 100%;
+      height: 400px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+    }
+    .map-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .map-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .form-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .ask-form { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+    .ask-form input { flex: 1; min-width: 240px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .chip {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--primary); color: var(--primary); }
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 12px;
+      cursor: pointer;
+    }
+    .badge-ok {
+      display: inline-block;
+      background: var(--good-bg);
+      color: var(--good);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .badge-warn {
+      display: inline-block;
+      background: var(--bad-bg);
+      color: var(--bad);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    pre.sql {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 11px 13px;
+      overflow-x: auto;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .reply-box {
+      background: var(--primary-soft);
+      border-left: 4px solid var(--primary);
+      padding: 12px 15px;
+      border-radius: 4px;
+      margin: 12px 0;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      font-size: 14px;
+    }
+    .hypo-agent-box {
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      padding: 12px 15px;
+      border-radius: 4px;
+      margin: 12px 0;
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+
+    footer.doc-footer {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 14px 24px 30px;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    @media (max-width: 980px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .brief-grid, .two-col { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      main.wrap, .topbar, .nav-bar { padding-left: 14px; padding-right: 14px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+
+    /* Профессиональная печать в векторный PDF (zlab-princeton + Stephen Few) */
+    @media print {
+      :root, [data-theme="dark"] {
+        color-scheme: light;
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-alt: #f4f6f9;
+        --border: #cfd7e3;
+        --border-strong: #475467;
+        --text: #111111;
+        --text-secondary: #222222;
+        --muted: #444444;
+        --grid-line: #d4dce6;
+      }
+      body { background: #ffffff; color: #111111; }
+      .no-print, .nav-bar, .actions, .panel-controls, .cross-filter,
+      #view-crm, #view-agent, #panel-map, #chart-tooltip { display: none !important; }
+      main.wrap { max-width: none; padding: 10px 0; }
+      .view { display: block !important; }
+      .panel, .kpi, .brief-card, .hypo-card, .factoid {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        box-shadow: none;
+      }
+      .kpi-grid { grid-template-columns: repeat(4, 1fr); }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div class="title">
-      Крепкий Орешек · Череповец (2015–2023)
-      <span class="pill">SQLite SSOT</span>
-      <span class="pill" id="model-pill">qwen3.5:4b</span>
+  <a class="skip-link" href="#main-content">Перейти к аналитике</a>
+  <div id="chart-tooltip" role="tooltip" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-row">
+          <h1 id="brand-heading">Крепкий Орешек · Управленческая аналитика</h1>
+          <span class="period-tag" id="period-badge">Загрузка…</span>
+          <span class="snapshot-tag" id="snapshot-badge" style="display:none;">Автономный снимок · 0% ПДн</span>
+          <!-- LIVE_ONLY_START -->
+          <span class="period-tag" id="model-pill" translate="no">qwen3.5:4b</span>
+          <!-- LIVE_ONLY_END -->
+        </div>
+        <div class="passport-line" id="trust-passport">Паспорт доверия данных загружается…</div>
+      </div>
+      <div class="actions no-print">
+        <button class="btn-secondary" id="theme-toggle" type="button" aria-label="Переключить светлую или тёмную тему">Тёмная тема</button>
+        <button class="btn-secondary" id="print-btn" type="button">Печать / PDF</button>
+        <!-- LIVE_ONLY_START -->
+        <button class="btn-primary" id="snapshot-btn" type="button">Скачать снимок (0% ПДн)</button>
+        <!-- LIVE_ONLY_END -->
+      </div>
     </div>
-    <nav>
-      <button class="tab active" data-view="overview">Обзор и динамика</button>
-      <button class="tab" data-view="clients">Клиенты и предоплата</button>
-      <button class="tab" data-view="product">Продукт и география</button>
-      <button class="tab" data-view="crm">Поиск клиента (CRM)</button>
-      <button class="tab" data-view="dq">Качество данных</button>
-      <button class="tab" data-view="agent">SQL-Агент (витрины)</button>
-    </nav>
   </header>
 
-  <div class="wrap">
-    <div class="kpi-grid" id="kpi-grid"></div>
+  <nav class="nav-bar no-print" aria-label="Разделы аналитики">
+    <div class="nav-inner" role="tablist">
+      <button class="tab active" type="button" role="tab" aria-selected="true" data-view="overview">Обзор и динамика</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="clients">Клиенты и предоплата</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="product">Продукт и география</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="dq">Качество данных</button>
+      <!-- LIVE_ONLY_START -->
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="crm">Поиск клиента (CRM)</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="agent">SQL-Агент и гипотезы</button>
+      <!-- LIVE_ONLY_END -->
+    </div>
+  </nav>
 
+  <main class="wrap" id="main-content">
+    <section class="kpi-grid" id="kpi-grid" aria-label="Ключевые показатели"></section>
+
+    <section class="brief-grid" id="brief-grid" aria-label="Главные выводы и предупреждения">
+      <div class="brief-card">
+        <h2 class="brief-title">Главные выводы за 10 секунд</h2>
+        <ul class="takeaway-list" id="takeaway-list"></ul>
+      </div>
+      <div class="brief-card">
+        <h2 class="brief-title">Оговорки качества данных</h2>
+        <ul class="warn-list" id="warn-list"></ul>
+      </div>
+    </section>
+
+    <!-- 1. ОБЗОР И ДИНАМИКА -->
     <section class="view active" id="view-overview">
-      <div class="panel">
-        <h2>Выручка по годам (чистая SSOT, ₽) <span class="kpi-sub">* 2023 — неполный год (Янв–Июн, 6 мес.)</span></h2>
-        <svg class="bar-chart" id="yearly-chart"></svg>
-      </div>
-      <div class="panel">
-        <h2>Годовая аналитика (v_yearly_kpi)</h2>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2 id="title-yearly">Годовая динамика выручки</h2>
+            <p class="panel-sub" id="sub-yearly"></p>
+          </div>
+          <div class="panel-controls no-print">
+            <span class="panel-sub" id="yearly-hint">Нажмите на год, чтобы отфильтровать месяцы ниже</span>
+          </div>
+        </div>
+        <div class="chart-box">
+          <svg class="chart-svg" id="yearly-chart" role="img" aria-label="Выручка по годам"></svg>
+        </div>
+        <div class="chart-caption">
+          <span class="legend-inline">
+            <span><i class="legend-swatch" style="background:var(--primary)"></i>Пиковый год</span>
+            <span><i class="legend-swatch" style="background:var(--bar-muted)"></i>Полный год (12 мес.)</span>
+            <span><i class="legend-swatch" style="background:repeating-linear-gradient(-45deg,var(--accent),var(--accent) 3px,transparent 3px,transparent 6px);border:1px solid var(--accent)"></i>Неполный год (IBCS)</span>
+          </span>
+          <span id="yearly-comp-note"></span>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2 id="title-monthly">Помесячная динамика и сезонность</h2>
+            <p class="panel-sub" id="sub-monthly"></p>
+          </div>
+          <div class="panel-controls no-print">
+            <div class="seg-group" role="group" aria-label="Метрика помесячного графика">
+              <button class="seg-btn active" type="button" data-monthly-metric="revenue">Выручка</button>
+              <button class="seg-btn" type="button" data-monthly-metric="check">Средний чек</button>
+            </div>
+            <label for="month-year-filter" style="font-size:12.5px;color:var(--muted);">Год:</label>
+            <select id="month-year-filter"><option value="all">Все годы (сезонность)</option></select>
+          </div>
+        </div>
+        <div class="cross-filter" id="cross-filter-bar" aria-live="polite">
+          <span id="cross-filter-text"></span>
+          <button class="btn-secondary" id="reset-year-btn" type="button">Показать все годы</button>
+        </div>
+        <div class="chart-box">
+          <svg class="chart-svg" id="monthly-chart" role="img" aria-label="Помесячная динамика"></svg>
+        </div>
+        <div class="table-wrap" id="tbl-monthly" style="margin-top:14px;"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Паттерны и автоматически проверенные гипотезы</h2>
+            <p class="panel-sub">Расчёт строго по SQLite-витринам v_* (без домыслов LLM) — пересчитывается при обновлении базы</p>
+          </div>
+        </div>
+        <div class="hypo-grid" id="hypo-grid"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Годовая сводка показателей</h2>
+            <p class="panel-sub">Нажмите на заголовок столбца для сортировки · источник: v_yearly_kpi</p>
+          </div>
+        </div>
         <div class="table-wrap" id="tbl-yearly"></div>
-      </div>
-      <div class="panel">
-        <h2>
-          Помесячная динамика и сезонность (v_monthly_kpi)
-          <select id="month-year-filter"><option value="all">Все годы (сезонность Янв–Дек)</option></select>
-        </h2>
-        <svg class="bar-chart" id="monthly-chart" style="margin-bottom:14px;"></svg>
-        <div class="table-wrap" id="tbl-monthly"></div>
-      </div>
+      </article>
     </section>
 
+    <!-- 2. КЛИЕНТЫ И ПРЕДОПЛАТА -->
     <section class="view" id="view-clients">
-      <div class="panel">
-        <h2>Клиентские сегменты B2C / B2B (v_client_summary)</h2>
-        <div class="table-wrap" id="tbl-client-summary"></div>
-      </div>
-      <div class="panel">
-        <h2>Новые vs Повторные клиенты по годам (v_client_yearly)</h2>
-        <div class="table-wrap" id="tbl-client-yearly"></div>
-      </div>
-      <div class="panel">
-        <h2>Доля предоплаты по годам на уровне договоров (v_prepayment_yearly)</h2>
-        <div class="table-wrap" id="tbl-prepay"></div>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2 id="title-clients">Клиентские сегменты B2C и B2B</h2>
+            <p class="panel-sub" id="sub-clients"></p>
+          </div>
+        </div>
+        <div class="factoid-grid" id="b2c-b2b-factoids"></div>
+        <div class="chart-box">
+          <svg class="chart-svg" id="clients-chart" role="img" aria-label="Новые и повторные клиенты по годам"></svg>
+        </div>
+        <div class="chart-caption">
+          <span class="legend-inline">
+            <span><i class="legend-swatch" style="background:var(--primary)"></i>Новые клиенты</span>
+            <span><i class="legend-swatch" style="background:var(--accent)"></i>Повторные (из прошлых лет)</span>
+          </span>
+          <span>Уникальный клиент определяется по телефону, иначе по нормализованному ФИО</span>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2 id="title-prepay">Динамика доли предоплаты по договорам</h2>
+            <p class="panel-sub" id="sub-prepay"></p>
+          </div>
+        </div>
+        <div class="chart-box">
+          <svg class="chart-svg" id="prepay-chart" role="img" aria-label="Тренд доли предоплаты по годам"></svg>
+        </div>
+        <div class="chart-caption">
+          <span class="legend-inline">
+            <span><i class="legend-swatch" style="background:var(--primary)"></i>Надёжный учёт (покрытие ≥ 50%)</span>
+            <span><i class="legend-swatch" style="background:var(--accent)"></i>Неполное заполнение (покрытие &lt; 50%)</span>
+          </span>
+          <span>Доля аванса считается на уровне договора (многодверные заказы объединены)</span>
+        </div>
+      </article>
+
+      <div class="two-col">
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-titles">
+              <h2>Новые и повторные клиенты по годам</h2>
+              <p class="panel-sub">Источник: v_client_yearly</p>
+            </div>
+          </div>
+          <div class="table-wrap" id="tbl-client-yearly"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-titles">
+              <h2>Предоплата и покрытие по годам</h2>
+              <p class="panel-sub">Источник: v_prepayment_yearly</p>
+            </div>
+          </div>
+          <div class="table-wrap" id="tbl-prepay"></div>
+        </article>
       </div>
     </section>
 
+    <!-- 3. ПРОДУКТ И ГЕОГРАФИЯ -->
     <section class="view" id="view-product">
-      <div class="panel">
-        <h2>Серии и толщины дверей (v_product_doors)</h2>
-        <svg class="bar-chart" id="doors-chart" style="height:220px;margin-bottom:14px;"></svg>
-        <div class="table-wrap" id="tbl-doors"></div>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2 id="title-product">Рейтинг серий дверей и брендов замков</h2>
+            <p class="panel-sub" id="sub-product"></p>
+          </div>
+        </div>
+        <div class="two-col">
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;">Серии и толщины дверей (топ-8)</h3>
+            <div class="chart-box"><svg class="chart-svg" id="doors-chart" role="img" aria-label="Серии дверей"></svg></div>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;">Бренды замков (топ-8)</h3>
+            <div class="chart-box"><svg class="chart-svg" id="locks-chart" role="img" aria-label="Бренды замков"></svg></div>
+          </div>
+        </div>
+      </article>
+
+      <div class="two-col">
+        <article class="panel">
+          <div class="panel-head"><div class="panel-titles"><h2>Серии дверей — детализация</h2><p class="panel-sub">Источник: v_product_doors</p></div></div>
+          <div class="table-wrap" id="tbl-doors"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head"><div class="panel-titles"><h2>Замки и доля доводчиков</h2><p class="panel-sub">Источник: v_product_locks</p></div></div>
+          <div class="table-wrap" id="tbl-locks"></div>
+        </article>
       </div>
-      <div class="panel">
-        <h2>Бренды замков и доля доводчиков (v_product_locks)</h2>
-        <div class="table-wrap" id="tbl-locks"></div>
-      </div>
-      <div class="panel">
-        <h2>Популярные наружные и внутренние отделки (v_product_finishes)</h2>
+
+      <article class="panel">
+        <div class="panel-head"><div class="panel-titles"><h2>Популярные наружные и внутренние отделки</h2><p class="panel-sub">Источник: v_product_finishes</p></div></div>
         <div class="table-wrap" id="tbl-finishes"></div>
-      </div>
-      <div class="panel">
-        <h2>Районы Череповца и самовывоз (v_geography_districts)</h2>
-        <div class="table-wrap" id="tbl-districts"></div>
-      </div>
-      <div class="panel">
-        <h2>
-          Карта заказов по улицам Череповца
-          <select id="district-filter"><option value="all">Все районы</option></select>
-        </h2>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2 id="title-geography">Районы Череповца и самовывоз</h2>
+            <p class="panel-sub" id="sub-geography"></p>
+          </div>
+        </div>
+        <div class="chart-box">
+          <svg class="chart-svg" id="districts-chart" role="img" aria-label="Заказы по районам и самовывозу"></svg>
+        </div>
+        <div class="table-wrap" id="tbl-districts" style="margin-top:14px;"></div>
+      </article>
+
+      <!-- LIVE_ONLY_START -->
+      <article class="panel" id="panel-map">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Карта установок по улицам Череповца</h2>
+            <p class="panel-sub">Агрегация по улицам без персональных квартир и ФИО</p>
+          </div>
+          <div class="panel-controls no-print">
+            <label for="district-filter" style="font-size:12.5px;color:var(--muted);">Район:</label>
+            <select id="district-filter"><option value="all">Все районы</option></select>
+          </div>
+        </div>
         <div id="cherepovets-map"></div>
-        <div class="map-legend" id="map-legend">
-          <span><i class="map-dot" style="background:#22d3ee"></i>Зашекснинский</span>
-          <span><i class="map-dot" style="background:#7c5cff"></i>Заягорбский</span>
-          <span><i class="map-dot" style="background:#34d399"></i>Индустриальный</span>
-          <span><i class="map-dot" style="background:#fbbf24"></i>Северный</span>
-          <span><i class="map-dot" style="background:#f472b6"></i>Пригород / район</span>
+        <div class="map-legend">
+          <span><i class="map-dot" style="background:#1b76d2"></i>Зашекснинский</span>
+          <span><i class="map-dot" style="background:#483e8c"></i>Заягорбский</span>
+          <span><i class="map-dot" style="background:#157f4b"></i>Индустриальный</span>
+          <span><i class="map-dot" style="background:#dc8969"></i>Северный</span>
+          <span><i class="map-dot" style="background:#64748b"></i>Пригород / район</span>
           <span id="map-summary" style="margin-left:auto;"></span>
         </div>
-      </div>
-      <div class="panel">
-        <h2>Топ улиц Череповца с установкой (v_geography_streets)</h2>
+      </article>
+      <!-- LIVE_ONLY_END -->
+
+      <article class="panel">
+        <div class="panel-head"><div class="panel-titles"><h2>Топ улиц Череповца с установкой</h2><p class="panel-sub">Источник: v_geography_streets (без номеров квартир)</p></div></div>
         <div class="table-wrap" id="tbl-streets"></div>
-      </div>
+      </article>
     </section>
 
+    <!-- 4. КАЧЕСТВО ДАННЫХ -->
+    <section class="view" id="view-dq">
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Сверка с сырым Excel: сколько исказила бы наивная сумма</h2>
+            <p class="panel-sub">Чистая выручка SSOT исключает строки итогов =SUM и полные дубли · источник: v_reconciliation</p>
+          </div>
+        </div>
+        <div class="table-wrap" id="tbl-recon"></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Сводка выявленных проблем качества данных</h2>
+            <p class="panel-sub">Источник: v_dq_summary</p>
+          </div>
+        </div>
+        <div class="table-wrap" id="tbl-dq"></div>
+      </article>
+      <!-- LIVE_ONLY_START -->
+      <article class="panel" id="panel-dups">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Аудит исключённых полных дублей</h2>
+            <p class="panel-sub">Источник: v_duplicates_audit</p>
+          </div>
+        </div>
+        <div class="table-wrap" id="tbl-dups"></div>
+      </article>
+      <!-- LIVE_ONLY_END -->
+    </section>
+
+    <!-- LIVE_ONLY_START -->
+    <!-- 5. ПОИСК КЛИЕНТА (CRM) -->
     <section class="view" id="view-crm">
-      <div class="panel">
-        <h2>Быстрый поиск клиента и истории двери (локальная мини-CRM)</h2>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Быстрый поиск клиента и истории заказа (локальная мини-CRM)</h2>
+            <p class="panel-sub">Работает строго локально по SQLite БД; не попадает в автономные снимки и Excel-отчёты</p>
+          </div>
+        </div>
         <form class="ask-form" id="crm-form">
-          <input id="crm-input" type="text" placeholder="Введите телефон (можно последние 4 цифры), ФИО, улицу или № договора..." required />
-          <button class="btn" id="crm-btn" type="submit">Найти</button>
+          <label for="crm-input" class="skip-link">Запрос поиска клиента</label>
+          <input id="crm-input" name="q" type="text" autocomplete="off" placeholder="Телефон (последние 4 цифры), ФИО, улица или № договора…" required />
+          <button class="btn-primary" id="crm-btn" type="submit">Найти клиента</button>
         </form>
-        <div id="crm-status" class="kpi-sub" style="margin-bottom:10px;">Поиск работает строго локально по SQLite БД (2015–2023+).</div>
+        <div id="crm-status" class="panel-sub" aria-live="polite" style="margin-bottom:10px;">Введите часть телефона, фамилии, адреса или договора.</div>
         <div class="table-wrap" id="tbl-crm"></div>
-      </div>
-      <div class="panel">
-        <h2>Добавить новый заказ в базу (SQLite SSOT)</h2>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Добавить новый заказ в SQLite SSOT</h2>
+            <p class="panel-sub">Исходные файлы Excel не изменяются; запись идёт только в базу SQLite</p>
+          </div>
+        </div>
         <form id="order-form">
           <div class="form-grid">
             <label>Дата заказа<input name="order_date" type="date" id="new-order-date" required /></label>
             <label>Дата готовности<input name="ready_date" type="date" /></label>
-            <label>№ договора / счёта<input name="contract" type="text" placeholder="например 2501 или сч 14" /></label>
-            <label>Ф.И.О. или организация<input name="fio" type="text" placeholder="Иванов И.И. / ООО ..." required /></label>
-            <label>Телефон<input name="phone" type="text" placeholder="+7 921 ..." /></label>
-            <label>Адрес установки<input name="address" type="text" placeholder="ул. Раахе 12 или без установки" /></label>
-            <label>Толщина / серия<input name="door_thickness" type="text" placeholder="д=80 / д=60 прот / д=100 термо" /></label>
-            <label>Размер двери<input name="door_size" type="text" placeholder="960*2050 правая" /></label>
-            <label>Наружная отделка<input name="ext_finish" type="text" placeholder="К-03 RAL 8017" /></label>
-            <label>Внутренняя отделка<input name="int_finish" type="text" placeholder="МДФ / ЛДСП Ольха" /></label>
-            <label>Замки<input name="locks_config" type="text" placeholder="Меттем / Кале / Cisa + доводчик" /></label>
+            <label>№ договора / счёта<input name="contract" type="text" autocomplete="off" placeholder="2501 или сч 14…" /></label>
+            <label>ФИО или организация<input name="fio" type="text" autocomplete="off" placeholder="Иванов И.И. / ООО…" required /></label>
+            <label>Телефон<input name="phone" type="tel" autocomplete="off" placeholder="+7 921…" /></label>
+            <label>Адрес установки<input name="address" type="text" autocomplete="off" placeholder="ул. Раахе 12 или самовывоз…" /></label>
+            <label>Толщина / серия<input name="door_thickness" type="text" autocomplete="off" placeholder="д=80 / д=60 прот / д=100 термо…" /></label>
+            <label>Размер двери<input name="door_size" type="text" autocomplete="off" placeholder="960×2050 правая…" /></label>
+            <label>Наружная отделка<input name="ext_finish" type="text" autocomplete="off" placeholder="К-03 RAL 8017…" /></label>
+            <label>Внутренняя отделка<input name="int_finish" type="text" autocomplete="off" placeholder="МДФ / ЛДСП…" /></label>
+            <label>Замки<input name="locks_config" type="text" autocomplete="off" placeholder="Меттем / Кале / Cisa + доводчик…" /></label>
             <label>Сумма заказа (₽)*<input name="amount" type="number" step="0.01" min="1" placeholder="55000" required /></label>
             <label>Предоплата (₽)<input name="prepay" type="number" step="0.01" min="0" placeholder="30000" /></label>
           </div>
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <button class="btn" id="order-btn" type="submit">Сохранить заказ в БД</button>
-            <span id="order-status" class="kpi-sub">Исходные Excel-файлы не изменяются; запись идёт только в SQLite.</span>
+            <button class="btn-primary" id="order-btn" type="submit">Сохранить заказ в БД</button>
+            <span id="order-status" class="panel-sub" aria-live="polite">После сохранения все витрины и графики обновятся автоматически.</span>
           </div>
         </form>
-      </div>
+      </article>
     </section>
 
-    <section class="view" id="view-dq">
-      <div class="panel">
-        <h2>Сверка с сырым Excel: сколько бы «наврала» наивная сумма (v_reconciliation)</h2>
-        <div class="table-wrap" id="tbl-recon"></div>
-      </div>
-      <div class="panel">
-        <h2>Сводка проблем качества данных (v_dq_summary)</h2>
-        <div class="table-wrap" id="tbl-dq"></div>
-      </div>
-      <div class="panel">
-        <h2>Аудит полных дублей строк (v_duplicates_audit)</h2>
-        <div class="table-wrap" id="tbl-dups"></div>
-      </div>
-    </section>
-
+    <!-- 6. SQL-АГЕНТ И ПРОВЕРКА ГИПОТЕЗ -->
     <section class="view" id="view-agent">
-      <div class="panel">
-        <h2>Построить SQL-витрину по запросу + Детектор вранья ИИ</h2>
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>SQL-Агент (витрины v_*) + Детектор вранья + Проверка гипотез</h2>
+            <p class="panel-sub">Соблюдает аналитические стандарты (IBCS, zlab-princeton, Яндекс ШАД) и проверяет каждое число по SQL</p>
+          </div>
+        </div>
         <div class="chips">
+          <button class="chip" type="button">Почему упала выручка после 2019 года?</button>
           <button class="chip" type="button">Топ-5 самых прибыльных месяцев за все годы</button>
           <button class="chip" type="button">В каком году была самая высокая доля предоплаты?</button>
-          <button class="chip" type="button">Сравни B2C и B2B по повторным заказам и LTV</button>
+          <button class="chip" type="button">Сравни B2C и B2B по повторным заказам и среднему чеку</button>
           <button class="chip" type="button">Какие серии дверей самые популярные и доходные?</button>
-          <button class="chip" type="button">В каких районах Череповца больше всего установок и какая доля самовывоза?</button>
-          <button class="chip" type="button">Сколько выручки отсекли из-за итогов Excel и дублей по годам?</button>
+          <button class="chip" type="button">Сколько выручки отсекли из-за итогов Excel и дублей?</button>
         </div>
         <form class="ask-form" id="ask-form">
-          <input id="ask-input" type="text" placeholder="Задайте аналитический вопрос по базе (2015–2023)..." required />
-          <button class="btn" id="ask-btn" type="submit">Построить витрину</button>
+          <label for="ask-input" class="skip-link">Аналитический вопрос</label>
+          <input id="ask-input" type="text" autocomplete="off" placeholder="Задайте аналитический вопрос по базе…" required />
+          <button class="btn-primary" id="ask-btn" type="submit">Построить витрину</button>
         </form>
-        <div id="agent-result"></div>
-      </div>
+        <label class="check-label">
+          <input type="checkbox" id="ask-hypothesis-toggle" checked />
+          Проверять 1 гипотезу по видимому паттерну (до 1 доп. безопасного SELECT)
+        </label>
+        <div id="agent-result" aria-live="polite"></div>
+      </article>
     </section>
-  </div>
+    <!-- LIVE_ONLY_END -->
+  </main>
 
+  <footer class="doc-footer">
+    <span id="footer-passport">Крепкий Орешек · Единый источник правды (SQLite SSOT)</span>
+    <span>Стандарт «говорящей» аналитики: zlab-princeton · IBCS · Яндекс DataLens · AvitoTech</span>
+  </footer>
+
+  <!-- SNAPSHOT_DATA_SLOT -->
   <script>
-    const fmtInt = (n) => n == null ? "—" : Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 0 });
-    const fmtRub = (n) => n == null ? "—" : Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 0 }) + " ₽";
+    const IS_SNAPSHOT = Boolean(window.__SNAPSHOT_DATA__);
+    const nfInt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
+    const nfDec = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+    const fmtInt = (n) => (n == null || Number.isNaN(Number(n))) ? "—" : nfInt.format(Number(n));
+    const fmtRub = (n) => (n == null || Number.isNaN(Number(n))) ? "—" : nfInt.format(Math.round(Number(n))) + "\u00a0₽";
+    const fmtMln = (n) => {
+      const v = Number(n || 0);
+      if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(1).replace(".", ",") + "\u00a0млн";
+      if (Math.abs(v) >= 1e3) return Math.round(v / 1e3) + "\u00a0тыс.";
+      return nfInt.format(v);
+    };
+    const fmtPct = (n, signed = false) => {
+      if (n == null || Number.isNaN(Number(n))) return "—";
+      const v = Number(n);
+      return (signed && v > 0 ? "+" : "") + nfDec.format(v) + "%";
+    };
+
+    const MONTH_NAMES = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+    const COL_META = {
+      year: { label: "Год", type: "id" },
+      month: { label: "Мес.", type: "id" },
+      year_month: { label: "Месяц", type: "id" },
+      months_covered: { label: "Мес. в базе", type: "int" },
+      is_partial_year: { label: "Неполный", type: "bool" },
+      raw_non_empty_rows: { label: "Сырых строк", type: "int" },
+      subtotal_rows: { label: "Строк итогов", type: "int" },
+      exact_duplicate_rows: { label: "Дублей", type: "int" },
+      clean_items: { label: "Дверей (чист.)", type: "int" },
+      items_count: { label: "Дверей", type: "int" },
+      orders_count: { label: "Договоров", type: "int" },
+      total_orders: { label: "Договоров", type: "int" },
+      unique_clients: { label: "Клиентов", type: "int" },
+      active_clients: { label: "Активных", type: "int" },
+      new_clients: { label: "Новых", type: "int" },
+      returning_clients: { label: "Повторных", type: "int" },
+      repeat_clients: { label: "Повторных", type: "int" },
+      returning_share_pct: { label: "Доля повторных", type: "pct" },
+      repeat_rate_pct: { label: "Повторность", type: "pct" },
+      b2b_orders: { label: "B2B", type: "int" },
+      b2c_orders: { label: "B2C", type: "int" },
+      total_revenue: { label: "Выручка", type: "rub" },
+      avg_order_check: { label: "Средний чек", type: "rub" },
+      weighted_avg_order_check: { label: "Взвеш. чек", type: "rub" },
+      avg_item_price: { label: "Цена двери", type: "rub" },
+      avg_price: { label: "Ср. цена", type: "rub" },
+      avg_ltv: { label: "Ср. LTV", type: "rub" },
+      avg_lead_days: { label: "Срок (дн.)", type: "dec" },
+      duplicate_revenue_excluded: { label: "Отсечено дублей", type: "rub" },
+      orders_with_prepay: { label: "С предоплатой", type: "int" },
+      prepay_coverage_pct: { label: "Покрытие", type: "pct" },
+      revenue_with_prepay: { label: "Выручка с авансом", type: "rub" },
+      total_prepay: { label: "Сумма авансов", type: "rub" },
+      avg_prepay_share_pct: { label: "Доля аванса", type: "pct" },
+      prepay_share_pct: { label: "Доля аванса", type: "pct" },
+      prepay_of_all_revenue_pct: { label: "Аванс от всей выр.", type: "pct" },
+      prepay_gt_order_anomalies: { label: "Аванс > суммы", type: "int" },
+      client_type: { label: "Сегмент", type: "text" },
+      door_series: { label: "Серия двери", type: "text" },
+      share_pct: { label: "Доля", type: "pct" },
+      fireproof_cnt: { label: "Противопож.", type: "int" },
+      thermo_cnt: { label: "Терморазрыв", type: "int" },
+      side: { label: "Сторона", type: "text" },
+      finish_group: { label: "Отделка", type: "text" },
+      lock_brand: { label: "Бренд замка", type: "text" },
+      with_closer_cnt: { label: "С доводчиком", type: "int" },
+      closer_share_pct: { label: "Доля доводчиков", type: "pct" },
+      district: { label: "Район", type: "text" },
+      delivery_mode: { label: "Формат", type: "text" },
+      street: { label: "Улица", type: "text" },
+      naive_raw_sum_with_subtotals_and_dups: { label: "Наивная сумма", type: "rub" },
+      excluded_subtotals_sum: { label: "Отсечено итогов", type: "rub" },
+      excluded_exact_dups_sum: { label: "Отсечено дублей", type: "rub" },
+      clean_ssot_revenue: { label: "Чистая SSOT", type: "rub" },
+      issue_code: { label: "Код проблемы", type: "text" },
+      severity: { label: "Уровень", type: "text" },
+      occurrences: { label: "Случаев", type: "int" },
+      years_affected: { label: "Лет затронуто", type: "int" },
+      first_year: { label: "Первый год", type: "id" },
+      last_year: { label: "Последний год", type: "id" },
+      source_file: { label: "Файл", type: "text" },
+      excel_row: { label: "Строка Excel", type: "int" },
+      order_date: { label: "Дата заказа", type: "id" },
+      contract_norm: { label: "Договор", type: "text" },
+      contract: { label: "Договор", type: "text" },
+      amount_rub: { label: "Сумма", type: "rub" },
+      prepay_rub: { label: "Предоплата", type: "rub" },
+      duplicate_of_row: { label: "Дубль строки", type: "int" },
+      fio: { label: "Заказчик", type: "text" },
+      phone_norm: { label: "Телефон", type: "text" },
+      address: { label: "Адрес", type: "text" },
+      door_size: { label: "Размер", type: "text" },
+      ext_finish: { label: "Нар. отделка", type: "text" },
+      int_finish: { label: "Внут. отделка", type: "text" },
+      locks_config: { label: "Замки", type: "text" },
+    };
+
     let DATA = null;
     let LAST_MART = null;
+    let MONTHLY_METRIC = "revenue";
+    let SELECTED_YEAR = "all";
+    let MAP_INSTANCE = null;
+    let MAP_LAYER = null;
 
-    function renderTable(containerId, rows, colNames = null) {
-      const el = document.getElementById(containerId);
-      if (!rows || rows.length === 0) { el.textContent = "Нет данных"; return; }
-      const cols = colNames || Object.keys(rows[0]);
-      const tbl = document.createElement("table");
-      const thead = document.createElement("thead");
-      const trh = document.createElement("tr");
-      cols.forEach((c) => { const th = document.createElement("th"); th.textContent = c; trh.appendChild(th); });
-      thead.appendChild(trh);
-      tbl.appendChild(thead);
-      const tbody = document.createElement("tbody");
-      rows.forEach((r) => {
-        const tr = document.createElement("tr");
-        cols.forEach((c, i) => {
-          const td = document.createElement("td");
-          const val = Array.isArray(r) ? r[i] : r[c];
-          td.textContent = typeof val === "number" ? val.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : (val ?? "—");
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
+    /* Тема (светлая по умолчанию + переключатель в тёмную) */
+    function applyTheme(theme) {
+      const dark = theme === "dark";
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      const btn = document.getElementById("theme-toggle");
+      if (btn) btn.textContent = dark ? "Светлая тема" : "Тёмная тема";
+      const meta = document.getElementById("meta-theme-color");
+      if (meta) meta.setAttribute("content", dark ? "#0f141c" : "#f5f7fa");
+      try { localStorage.setItem("ko_theme", dark ? "dark" : "light"); } catch (_) {}
+    }
+    try {
+      const savedTheme = localStorage.getItem("ko_theme");
+      if (savedTheme === "dark") applyTheme("dark");
+    } catch (_) {}
+
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    });
+    document.getElementById("print-btn").addEventListener("click", () => window.print());
+
+    const snapBtn = document.getElementById("snapshot-btn");
+    if (snapBtn) {
+      snapBtn.addEventListener("click", () => {
+        window.location.href = "/api/snapshot";
       });
-      tbl.appendChild(tbody);
-      el.innerHTML = "";
-      el.appendChild(tbl);
     }
 
-    function renderBarChart(yearly) {
+    /* Тултип графиков */
+    const tooltipEl = document.getElementById("chart-tooltip");
+    function showTooltip(evt, lines) {
+      tooltipEl.innerHTML = lines.map((l) => `<div>${l}</div>`).join("");
+      tooltipEl.style.display = "block";
+      tooltipEl.setAttribute("aria-hidden", "false");
+      moveTooltip(evt);
+    }
+    function moveTooltip(evt) {
+      const pad = 14;
+      const x = Math.min(window.innerWidth - tooltipEl.offsetWidth - pad, evt.clientX + pad);
+      const y = Math.min(window.innerHeight - tooltipEl.offsetHeight - pad, evt.clientY + pad);
+      tooltipEl.style.left = Math.max(8, x) + "px";
+      tooltipEl.style.top = Math.max(8, y) + "px";
+    }
+    function hideTooltip() {
+      tooltipEl.style.display = "none";
+      tooltipEl.setAttribute("aria-hidden", "true");
+    }
+
+    /* Алгоритм круглых тиков (zlab-princeton: никаких 3,17 / 6,34) */
+    function niceTicks(maxVal, count = 4) {
+      if (maxVal <= 0) return { max: 1, ticks: [0, 1] };
+      const roughStep = maxVal / count;
+      const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+      const norm = roughStep / mag;
+      const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+      const step = niceNorm * mag;
+      const maxTick = Math.ceil(maxVal / step) * step;
+      const ticks = [];
+      for (let v = 0; v <= maxTick + step * 0.001; v += step) ticks.push(Math.round(v * 1000) / 1000);
+      return { max: maxTick, ticks };
+    }
+
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (text !== null) el.textContent = String(text);
+      return el;
+    }
+
+    /* Сортируемые таблицы без вертикальных линий */
+    function formatCell(col, val) {
+      if (val == null || val === "") return "—";
+      const meta = COL_META[col];
+      if (!meta) return typeof val === "number" ? nfDec.format(val) : String(val);
+      if (meta.type === "rub") return fmtRub(val);
+      if (meta.type === "int") return fmtInt(val);
+      if (meta.type === "dec") return nfDec.format(Number(val));
+      if (meta.type === "pct") return fmtPct(val);
+      if (meta.type === "bool") return Number(val) ? "Да" : "Нет";
+      return String(val);
+    }
+
+    function isNumericCol(col, rows) {
+      const meta = COL_META[col];
+      if (meta) return ["rub", "int", "dec", "pct"].includes(meta.type);
+      const sample = rows.find((r) => (Array.isArray(r) ? r[0] : r[col]) != null);
+      return sample != null && typeof (Array.isArray(sample) ? sample[0] : sample[col]) === "number";
+    }
+
+    function renderTable(containerId, rows, colNames = null, options = {}) {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      if (!rows || rows.length === 0) {
+        container.innerHTML = '<div class="panel-sub">Нет данных для отображения.</div>';
+        return;
+      }
+      const cols = colNames || Object.keys(rows[0]);
+      let sortCol = null;
+      let sortDir = "desc";
+
+      function draw(dataRows) {
+        const tbl = document.createElement("table");
+        const thead = document.createElement("thead");
+        const trh = document.createElement("tr");
+        cols.forEach((c, idx) => {
+          const th = document.createElement("th");
+          const num = isNumericCol(c, dataRows);
+          if (num) th.className = "is-num";
+          if (sortCol === c) th.setAttribute("aria-sort", sortDir === "asc" ? "ascending" : "descending");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sort-btn";
+          const label = (COL_META[c] && COL_META[c].label) || c;
+          btn.textContent = label;
+          if (sortCol === c) {
+            const ind = document.createElement("span");
+            ind.className = "sort-ind";
+            ind.textContent = sortDir === "asc" ? "▲" : "▼";
+            btn.appendChild(ind);
+          }
+          btn.addEventListener("click", () => {
+            if (sortCol === c) sortDir = sortDir === "asc" ? "desc" : "asc";
+            else { sortCol = c; sortDir = num ? "desc" : "asc"; }
+            const sorted = [...rows].sort((a, b) => {
+              const av = Array.isArray(a) ? a[idx] : a[c];
+              const bv = Array.isArray(b) ? b[idx] : b[c];
+              if (av == null && bv == null) return 0;
+              if (av == null) return 1;
+              if (bv == null) return -1;
+              const cmp = (typeof av === "number" && typeof bv === "number")
+                ? av - bv
+                : String(av).localeCompare(String(bv), "ru");
+              return sortDir === "asc" ? cmp : -cmp;
+            });
+            draw(sorted);
+          });
+          th.appendChild(btn);
+          trh.appendChild(th);
+        });
+        thead.appendChild(trh);
+        tbl.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        dataRows.forEach((r) => {
+          const tr = document.createElement("tr");
+          if (options.highlightFn && options.highlightFn(r)) tr.className = "is-highlight";
+          cols.forEach((c, i) => {
+            const td = document.createElement("td");
+            const val = Array.isArray(r) ? r[i] : r[c];
+            if (isNumericCol(c, dataRows)) td.className = "is-num";
+            td.textContent = formatCell(c, val);
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        container.innerHTML = "";
+        container.appendChild(tbl);
+      }
+      draw(rows);
+    }
+
+    /* 1. График выручки по годам (IBCS-штриховка + клик для кросс-фильтрации) */
+    function renderYearlyChart(yearly, ins) {
       const svg = document.getElementById("yearly-chart");
-      const w = 960, h = 230, pad = 34;
+      if (!svg || !yearly.length) return;
+      const w = 980, h = 290;
+      const m = { top: 34, right: 24, bottom: 42, left: 74 };
+      const pw = w - m.left - m.right;
+      const ph = h - m.top - m.bottom;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
       svg.innerHTML = "";
-      const maxVal = Math.max(...yearly.map((r) => r.total_revenue), 1);
-      const step = (w - pad * 2) / yearly.length;
+
+      svg.appendChild(svgEl("title", {}, ins?.chart_titles?.yearly?.title || "Выручка по годам"));
+
+      // Диагональная штриховка IBCS для неполного года
+      const defs = svgEl("defs");
+      const pat = svgEl("pattern", { id: "ibcs-hatch", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+      pat.appendChild(svgEl("rect", { width: 8, height: 8, fill: "var(--accent-soft)" }));
+      pat.appendChild(svgEl("line", { x1: 0, y1: 0, x2: 0, y2: 8, stroke: "var(--accent)", "stroke-width": 3 }));
+      defs.appendChild(pat);
+      svg.appendChild(defs);
+
+      const maxRaw = Math.max(...yearly.map((r) => Number(r.total_revenue || 0)), 1);
+      const { max, ticks } = niceTicks(maxRaw, 4);
+
+      ticks.forEach((tv) => {
+        const y = m.top + ph - (tv / max) * ph;
+        svg.appendChild(svgEl("line", { x1: m.left, y1: y, x2: w - m.right, y2: y, class: tv === 0 ? "axis-line" : "grid-line" }));
+        svg.appendChild(svgEl("text", { x: m.left - 10, y: y + 4, "text-anchor": "end", class: "axis-label" }, tv === 0 ? "0" : fmtMln(tv)));
+      });
+
+      const step = pw / yearly.length;
+      const barW = Math.min(64, Math.max(24, step * 0.6));
+      const peakYear = ins ? ins.peak_year : null;
+
       yearly.forEach((r, idx) => {
-        const barW = Math.max(24, step - 22);
-        const barH = ((h - 65) * r.total_revenue) / maxVal;
-        const x = pad + idx * step + (step - barW) / 2;
-        const y = h - 30 - barH;
-        const ns = "http://www.w3.org/2000/svg";
+        const val = Number(r.total_revenue || 0);
+        const barH = (val / max) * ph;
+        const x = m.left + idx * step + (step - barW) / 2;
+        const y = m.top + ph - barH;
+        const isPartial = Boolean(r.is_partial_year);
+        const isPeak = peakYear != null && Number(r.year) === Number(peakYear);
+        const isSelected = SELECTED_YEAR === String(r.year);
 
-        const rect = document.createElementNS(ns, "rect");
-        rect.setAttribute("x", x); rect.setAttribute("y", y);
-        rect.setAttribute("width", barW); rect.setAttribute("height", barH);
-        rect.setAttribute("rx", 6); rect.setAttribute("fill", "#7c5cff");
-        svg.appendChild(rect);
+        const g = svgEl("g", {
+          class: "bar-clickable",
+          role: "button",
+          tabindex: "0",
+          "aria-label": `${r.year} год: ${fmtRub(val)}, заказов ${r.orders_count}${isPartial ? `, неполный (${r.months_covered} мес.)` : ""}`,
+        });
 
-        const lbl = document.createElementNS(ns, "text");
-        lbl.setAttribute("x", x + barW / 2); lbl.setAttribute("y", y - 6);
-        lbl.setAttribute("text-anchor", "middle"); lbl.setAttribute("fill", "#22d3ee"); lbl.setAttribute("font-size", "12");
-        lbl.textContent = (r.total_revenue / 1e6).toFixed(1) + "M";
-        svg.appendChild(lbl);
+        const fill = isPartial ? "url(#ibcs-hatch)" : (isPeak ? "var(--primary)" : "var(--bar-muted)");
+        const rectAttrs = { x, y, width: barW, height: Math.max(2, barH), fill };
+        if (isPartial) {
+          rectAttrs.stroke = "var(--accent)";
+          rectAttrs["stroke-width"] = 1.5;
+        }
+        if (isSelected) {
+          rectAttrs.stroke = "var(--text)";
+          rectAttrs["stroke-width"] = 2.5;
+        }
+        g.appendChild(svgEl("rect", rectAttrs));
 
-        const yr = document.createElementNS(ns, "text");
-        yr.setAttribute("x", x + barW / 2); yr.setAttribute("y", h - 10);
-        yr.setAttribute("text-anchor", "middle"); yr.setAttribute("fill", r.is_partial_year ? "#fbbf24" : "#94a3b8"); yr.setAttribute("font-size", "13");
-        yr.textContent = r.is_partial_year ? `${r.year}*` : r.year;
-        svg.appendChild(yr);
+        // Прямая подпись над столбцом
+        g.appendChild(svgEl("text", {
+          x: x + barW / 2,
+          y: y - 7,
+          "text-anchor": "middle",
+          class: "bar-val",
+        }, fmtMln(val)));
+
+        if (isPeak) {
+          g.appendChild(svgEl("text", {
+            x: x + barW / 2,
+            y: y - 21,
+            "text-anchor": "middle",
+            fill: "var(--primary)",
+            "font-size": 10.5,
+            "font-weight": 700,
+          }, "пик"));
+        }
+
+        const yrLabel = isPartial ? `${r.year}*` : String(r.year);
+        g.appendChild(svgEl("text", {
+          x: x + barW / 2,
+          y: h - 18,
+          "text-anchor": "middle",
+          class: "axis-label",
+          "font-weight": isSelected || isPeak ? 700 : 400,
+          fill: isPartial ? "var(--accent)" : (isSelected ? "var(--text)" : "var(--muted)"),
+        }, yrLabel));
+
+        if (isPartial) {
+          g.appendChild(svgEl("text", {
+            x: x + barW / 2,
+            y: h - 4,
+            "text-anchor": "middle",
+            fill: "var(--accent)",
+            "font-size": 10,
+          }, `${r.months_covered} мес.`));
+        }
+
+        const tipLines = [
+          `<strong>${r.year} год${isPartial ? ` (${r.months_covered} мес.)` : ""}</strong>`,
+          `Выручка: ${fmtRub(val)}`,
+          `Договоров: ${fmtInt(r.orders_count)} · Ср. чек: ${fmtRub(r.avg_order_check)}`,
+          `B2C: ${fmtInt(r.b2c_orders)} · B2B: ${fmtInt(r.b2b_orders)}`,
+          `Клик — показать помесячно за ${r.year}`,
+        ];
+        g.addEventListener("mouseenter", (e) => showTooltip(e, tipLines));
+        g.addEventListener("mousemove", moveTooltip);
+        g.addEventListener("mouseleave", hideTooltip);
+        const toggleYear = () => {
+          const next = SELECTED_YEAR === String(r.year) ? "all" : String(r.year);
+          setSelectedYear(next);
+        };
+        g.addEventListener("click", toggleYear);
+        g.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleYear(); }
+        });
+        svg.appendChild(g);
+      });
+
+      const compNote = document.getElementById("yearly-comp-note");
+      if (compNote && ins?.comparable_yoy) {
+        const c = ins.comparable_yoy;
+        compNote.textContent = c.delta_pct != null
+          ? `Сопоставимое сравнение ${c.label}: ${fmtPct(c.delta_pct, true)} (${fmtMln(c.current_revenue)} vs ${fmtMln(c.prev_revenue)})`
+          : "";
+      }
+    }
+
+    /* 2. Помесячная динамика и сезонность (Выручка / Средний чек) */
+    function renderMonthlyChart(monthly, selectedYear, metric) {
+      const svg = document.getElementById("monthly-chart");
+      if (!svg) return;
+      const w = 980, h = 250;
+      const m = { top: 28, right: 24, bottom: 34, left: 74 };
+      const pw = w - m.left - m.right;
+      const ph = h - m.top - m.bottom;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      svg.appendChild(svgEl("title", {}, "Помесячная динамика и сезонность"));
+
+      const revSums = Array(12).fill(0);
+      const ordSums = Array(12).fill(0);
+      monthly.forEach((r) => {
+        if (selectedYear === "all" || String(r.year) === selectedYear) {
+          const idx = Number(r.month) - 1;
+          if (idx >= 0 && idx < 12) {
+            revSums[idx] += Number(r.total_revenue || 0);
+            ordSums[idx] += Number(r.orders_count || 0);
+          }
+        }
+      });
+      const vals = metric === "check"
+        ? revSums.map((rev, i) => (ordSums[i] > 0 ? rev / ordSums[i] : 0))
+        : revSums;
+
+      const maxRaw = Math.max(...vals, 1);
+      const peakIdx = vals.indexOf(Math.max(...vals));
+      const { max, ticks } = niceTicks(maxRaw, 4);
+
+      ticks.forEach((tv) => {
+        const y = m.top + ph - (tv / max) * ph;
+        svg.appendChild(svgEl("line", { x1: m.left, y1: y, x2: w - m.right, y2: y, class: tv === 0 ? "axis-line" : "grid-line" }));
+        svg.appendChild(svgEl("text", { x: m.left - 10, y: y + 4, "text-anchor": "end", class: "axis-label" }, tv === 0 ? "0" : fmtMln(tv)));
+      });
+
+      const step = pw / 12;
+      const barW = Math.min(46, Math.max(18, step * 0.58));
+      vals.forEach((val, idx) => {
+        const barH = (val / max) * ph;
+        const x = m.left + idx * step + (step - barW) / 2;
+        const y = m.top + ph - barH;
+        const isPeak = idx === peakIdx && val > 0;
+        const fill = isPeak ? "var(--primary)" : "var(--bar-muted)";
+
+        const g = svgEl("g");
+        if (val > 0) {
+          g.appendChild(svgEl("rect", { x, y, width: barW, height: Math.max(2, barH), fill }));
+          g.appendChild(svgEl("text", { x: x + barW / 2, y: y - 6, "text-anchor": "middle", class: "bar-val" }, fmtMln(val)));
+        }
+        g.appendChild(svgEl("text", { x: x + barW / 2, y: h - 10, "text-anchor": "middle", class: "axis-label" }, MONTH_NAMES[idx]));
+
+        const tipLines = [
+          `<strong>${MONTH_NAMES[idx]}${selectedYear === "all" ? " (все годы)" : ` ${selectedYear}`}</strong>`,
+          `Выручка: ${fmtRub(revSums[idx])}`,
+          `Договоров: ${fmtInt(ordSums[idx])}`,
+          `Взвешенный чек: ${ordSums[idx] > 0 ? fmtRub(revSums[idx] / ordSums[idx]) : "—"}`,
+        ];
+        g.addEventListener("mouseenter", (e) => showTooltip(e, tipLines));
+        g.addEventListener("mousemove", moveTooltip);
+        g.addEventListener("mouseleave", hideTooltip);
+        svg.appendChild(g);
       });
     }
 
-    function renderKpis(kpi) {
+    /* 3. Новые vs Повторные клиенты + парные фактоиды B2C/B2B */
+    function renderClientsSection(clientSummary, clientYearly, totalRev) {
+      const box = document.getElementById("b2c-b2b-factoids");
+      if (box) {
+        box.innerHTML = "";
+        clientSummary.forEach((r) => {
+          const share = totalRev > 0 ? (100 * Number(r.total_revenue || 0)) / totalRev : 0;
+          const card = document.createElement("div");
+          card.className = "factoid" + (r.client_type === "B2B" ? " is-b2b" : "");
+          card.innerHTML = `
+            <div class="factoid-head">
+              <span class="factoid-name">${r.client_type === "B2B" ? "Юрлица и счета (B2B)" : "Частные заказчики (B2C)"}</span>
+              <span class="factoid-share num">${fmtPct(share)} выручки</span>
+            </div>
+            <div class="factoid-val num">${fmtRub(r.total_revenue)}</div>
+            <div class="factoid-meta">
+              <div>Клиентов<strong class="num">${fmtInt(r.unique_clients)}</strong></div>
+              <div>Повторность<strong class="num">${fmtPct(r.repeat_rate_pct)}</strong></div>
+              <div>Взвеш. чек<strong class="num">${fmtRub(r.weighted_avg_order_check)}</strong></div>
+            </div>`;
+          box.appendChild(card);
+        });
+      }
+
+      const svg = document.getElementById("clients-chart");
+      if (!svg || !clientYearly.length) return;
+      const w = 980, h = 250;
+      const m = { top: 26, right: 24, bottom: 34, left: 56 };
+      const pw = w - m.left - m.right;
+      const ph = h - m.top - m.bottom;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      svg.appendChild(svgEl("title", {}, "Новые и повторные клиенты по годам"));
+
+      const maxRaw = Math.max(...clientYearly.map((r) => Math.max(Number(r.new_clients || 0), Number(r.returning_clients || 0))), 1);
+      const { max, ticks } = niceTicks(maxRaw, 4);
+      ticks.forEach((tv) => {
+        const y = m.top + ph - (tv / max) * ph;
+        svg.appendChild(svgEl("line", { x1: m.left, y1: y, x2: w - m.right, y2: y, class: tv === 0 ? "axis-line" : "grid-line" }));
+        svg.appendChild(svgEl("text", { x: m.left - 8, y: y + 4, "text-anchor": "end", class: "axis-label" }, fmtInt(tv)));
+      });
+
+      const step = pw / clientYearly.length;
+      const bw = Math.min(26, Math.max(10, step * 0.28));
+      clientYearly.forEach((r, idx) => {
+        const cx = m.left + idx * step + step / 2;
+        const newV = Number(r.new_clients || 0);
+        const retV = Number(r.returning_clients || 0);
+        const newH = (newV / max) * ph;
+        const retH = (retV / max) * ph;
+
+        const g = svgEl("g");
+        g.appendChild(svgEl("rect", { x: cx - bw - 2, y: m.top + ph - newH, width: bw, height: Math.max(1, newH), fill: "var(--primary)" }));
+        g.appendChild(svgEl("rect", { x: cx + 2, y: m.top + ph - retH, width: bw, height: Math.max(1, retH), fill: "var(--accent)" }));
+        g.appendChild(svgEl("text", { x: cx - bw / 2 - 2, y: m.top + ph - newH - 5, "text-anchor": "middle", class: "axis-label" }, fmtInt(newV)));
+        if (retV > 0) {
+          g.appendChild(svgEl("text", { x: cx + bw / 2 + 2, y: m.top + ph - retH - 5, "text-anchor": "middle", class: "axis-label", fill: "var(--accent)" }, fmtInt(retV)));
+        }
+        g.appendChild(svgEl("text", { x: cx, y: h - 10, "text-anchor": "middle", class: "axis-label" }, r.year));
+
+        const tipLines = [
+          `<strong>${r.year} год</strong>`,
+          `Активных клиентов: ${fmtInt(r.active_clients)}`,
+          `Новых: ${fmtInt(newV)} · Повторных: ${fmtInt(retV)} (${fmtPct(r.returning_share_pct)})`,
+        ];
+        g.addEventListener("mouseenter", (e) => showTooltip(e, tipLines));
+        g.addEventListener("mousemove", moveTooltip);
+        g.addEventListener("mouseleave", hideTooltip);
+        svg.appendChild(g);
+      });
+    }
+
+    /* 4. Линейный график доли предоплаты (с пунктирной зоной < 50% покрытия) */
+    function renderPrepayChart(prepay) {
+      const svg = document.getElementById("prepay-chart");
+      if (!svg || !prepay.length) return;
+      const w = 980, h = 250;
+      const m = { top: 28, right: 34, bottom: 34, left: 56 };
+      const pw = w - m.left - m.right;
+      const ph = h - m.top - m.bottom;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      svg.appendChild(svgEl("title", {}, "Доля предоплаты по годам"));
+
+      const ticks = [0, 25, 50, 75, 100];
+      ticks.forEach((tv) => {
+        const y = m.top + ph - (tv / 100) * ph;
+        svg.appendChild(svgEl("line", { x1: m.left, y1: y, x2: w - m.right, y2: y, class: tv === 0 ? "axis-line" : "grid-line" }));
+        svg.appendChild(svgEl("text", { x: m.left - 8, y: y + 4, "text-anchor": "end", class: "axis-label" }, tv + "%"));
+      });
+
+      const pts = prepay.map((r, i) => {
+        const x = prepay.length === 1 ? m.left + pw / 2 : m.left + (i * pw) / (prepay.length - 1);
+        const val = r.avg_prepay_share_pct == null ? null : Number(r.avg_prepay_share_pct);
+        const y = val == null ? null : m.top + ph - (Math.min(100, Math.max(0, val)) / 100) * ph;
+        const reliable = Number(r.prepay_coverage_pct || 0) >= 50;
+        return { r, x, y, val, reliable };
+      });
+
+      // Подсветка ненадёжной зоны покрытия (< 50%)
+      const lowPts = pts.filter((p) => !p.reliable);
+      if (lowPts.length > 0 && pts.length > 1) {
+        const x1 = Math.max(m.left, lowPts[0].x - 24);
+        const x2 = Math.min(w - m.right, lowPts[lowPts.length - 1].x + 28);
+        svg.appendChild(svgEl("rect", { x: x1, y: m.top, width: Math.max(20, x2 - x1), height: ph, fill: "var(--accent-soft)", opacity: 0.7 }));
+        svg.appendChild(svgEl("text", { x: x1 + 6, y: m.top + 14, fill: "var(--accent)", "font-size": 11, "font-weight": 600 }, "покрытие < 50%"));
+      }
+
+      // Сегменты линии
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        if (a.y == null || b.y == null) continue;
+        const bothReliable = a.reliable && b.reliable;
+        const attrs = {
+          x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+          stroke: bothReliable ? "var(--primary)" : "var(--accent)",
+          "stroke-width": bothReliable ? 2.5 : 1.8,
+        };
+        if (!bothReliable) attrs["stroke-dasharray"] = "5 4";
+        svg.appendChild(svgEl("line", attrs));
+      }
+
+      pts.forEach((p) => {
+        svg.appendChild(svgEl("text", { x: p.x, y: h - 10, "text-anchor": "middle", class: "axis-label" }, p.r.year));
+        if (p.y == null) {
+          svg.appendChild(svgEl("text", { x: p.x, y: m.top + ph - 8, "text-anchor": "middle", fill: "var(--accent)", "font-size": 10.5 }, "нет данных"));
+          return;
+        }
+        const g = svgEl("g");
+        g.appendChild(svgEl("circle", {
+          cx: p.x, cy: p.y, r: p.reliable ? 4.5 : 4,
+          fill: p.reliable ? "var(--primary)" : "var(--surface)",
+          stroke: p.reliable ? "var(--primary)" : "var(--accent)",
+          "stroke-width": 2,
+        }));
+        g.appendChild(svgEl("text", {
+          x: p.x, y: p.y - 10, "text-anchor": "middle", class: "bar-val",
+          fill: p.reliable ? "var(--text)" : "var(--accent)",
+        }, fmtPct(p.val)));
+        const tipLines = [
+          `<strong>${p.r.year} год</strong>`,
+          `Доля предоплаты: ${fmtPct(p.val)}`,
+          `Покрытие договоров: ${fmtPct(p.r.prepay_coverage_pct)} (${fmtInt(p.r.orders_with_prepay)} из ${fmtInt(p.r.total_orders)})`,
+          `Сумма предоплат: ${fmtRub(p.r.total_prepay)}`,
+        ];
+        g.addEventListener("mouseenter", (e) => showTooltip(e, tipLines));
+        g.addEventListener("mousemove", moveTooltip);
+        g.addEventListener("mouseleave", hideTooltip);
+        svg.appendChild(g);
+      });
+    }
+
+    /* 5–6. Универсальный горизонтальный рейтинг-бар (двери, замки, районы) */
+    function renderHorizontalBars(svgId, rows, cfg) {
+      const svg = document.getElementById(svgId);
+      if (!svg || !rows.length) return;
+      const top = rows.slice(0, cfg.limit || 8);
+      const rowH = 30;
+      const m = { top: 8, right: 118, bottom: 18, left: cfg.leftPad || 175 };
+      const w = cfg.width || 560;
+      const h = m.top + top.length * rowH + m.bottom;
+      const pw = w - m.left - m.right;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.innerHTML = "";
+      svg.appendChild(svgEl("title", {}, cfg.title || "Рейтинг категорий"));
+
+      const maxVal = Math.max(...top.map((r) => Number(r[cfg.valKey] || 0)), 1);
+      svg.appendChild(svgEl("line", { x1: m.left, y1: m.top, x2: m.left, y2: h - m.bottom, class: "axis-line" }));
+
+      top.forEach((r, idx) => {
+        const val = Number(r[cfg.valKey] || 0);
+        const y = m.top + idx * rowH;
+        const bw = (val / maxVal) * pw;
+        const label = String(r[cfg.labelKey] || "—");
+        const shortLabel = label.length > 24 ? label.slice(0, 23) + "…" : label;
+        const color = cfg.colorFn ? cfg.colorFn(r, idx) : (idx === 0 ? "var(--primary)" : "var(--bar-muted)");
+
+        const g = svgEl("g");
+        g.appendChild(svgEl("text", { x: m.left - 8, y: y + 18, "text-anchor": "end", class: "axis-label", fill: "var(--text)" }, shortLabel));
+        g.appendChild(svgEl("rect", { x: m.left, y: y + 5, width: Math.max(3, bw), height: 18, fill: color }));
+        const rightText = cfg.textFn ? cfg.textFn(r) : fmtInt(val);
+        g.appendChild(svgEl("text", { x: m.left + bw + 7, y: y + 18, class: "bar-val" }, rightText));
+
+        const tipLines = cfg.tipFn ? cfg.tipFn(r) : [`<strong>${label}</strong>`, `${fmtInt(val)}`];
+        g.addEventListener("mouseenter", (e) => showTooltip(e, tipLines));
+        g.addEventListener("mousemove", moveTooltip);
+        g.addEventListener("mouseleave", hideTooltip);
+        svg.appendChild(g);
+      });
+    }
+
+    function renderKpis(kpi, ins) {
+      const comp = ins?.comparable_yoy;
+      let revDeltaHtml = `Отсечено итогов: ${fmtRub(kpi.excluded_subtotals)} · дублей: ${fmtRub(kpi.excluded_dups)}`;
+      if (comp && comp.delta_pct != null) {
+        const cls = comp.delta_pct >= 0 ? "delta-pos" : "delta-neg";
+        const arrow = comp.delta_pct >= 0 ? "▲" : "▼";
+        revDeltaHtml = `<span class="${cls}">${arrow} ${fmtPct(comp.delta_pct, true)}</span> (${comp.label})`;
+      }
+      const periodLabel = ins?.period?.label || "";
       const cards = [
-        { label: "Чистая выручка (SSOT)", val: fmtRub(kpi.total_revenue), sub: `Отсечено итогов: ${fmtRub(kpi.excluded_subtotals)} · дублей: ${fmtRub(kpi.excluded_dups)}` },
-        { label: "Заказы / позиции дверей", val: `${fmtInt(kpi.total_orders)} / ${fmtInt(kpi.total_items)}`, sub: `Средний чек договора: ${fmtRub(kpi.avg_order_check)}` },
-        { label: "Уникальные заказчики", val: fmtInt(kpi.total_clients), sub: `Повторных: ${fmtInt(kpi.repeat_clients)} (${kpi.repeat_rate_pct}%)` },
-        { label: "Средняя доля предоплаты", val: `${kpi.avg_prepay_share_pct}%`, sub: "По договорам с указанной предоплатой (2015–2023)" },
+        { label: `Чистая выручка (${periodLabel})`, val: fmtRub(kpi.total_revenue), subHtml: revDeltaHtml, accent: false },
+        { label: "Договоров / позиций дверей", val: `${fmtInt(kpi.total_orders)} / ${fmtInt(kpi.total_items)}`, subHtml: `Взвешенный средний чек: ${fmtRub(kpi.avg_order_check)}`, accent: false },
+        { label: "Уникальные заказчики", val: fmtInt(kpi.total_clients), subHtml: `Повторных: ${fmtInt(kpi.repeat_clients)} (${fmtPct(kpi.repeat_rate_pct)})`, accent: false },
+        { label: "Средняя доля предоплаты", val: fmtPct(kpi.avg_prepay_share_pct), subHtml: "По договорам с указанным авансом", accent: true },
       ];
       const grid = document.getElementById("kpi-grid");
       grid.innerHTML = "";
       cards.forEach((c) => {
-        const d = document.createElement("div"); d.className = "kpi";
-        d.innerHTML = `<div class="kpi-label"></div><div class="kpi-val"></div><div class="kpi-sub"></div>`;
-        d.children[0].textContent = c.label; d.children[1].textContent = c.val; d.children[2].textContent = c.sub;
-        grid.appendChild(d);
+        const div = document.createElement("div");
+        div.className = "kpi" + (c.accent ? " kpi-accent" : "");
+        div.innerHTML = `<div class="kpi-label"></div><div class="kpi-val num"></div><div class="kpi-sub"></div>`;
+        div.children[0].textContent = c.label;
+        div.children[1].textContent = c.val;
+        div.children[2].innerHTML = c.subHtml;
+        grid.appendChild(div);
       });
     }
 
+    function renderInsightsUI(ins) {
+      if (!ins) return;
+      const pLabel = ins.period?.label || "";
+      document.getElementById("page-title").textContent = `Крепкий Орешек · Аналитика (${pLabel})`;
+      document.getElementById("period-badge").textContent = pLabel;
+      if (IS_SNAPSHOT) document.getElementById("snapshot-badge").style.display = "inline-block";
+
+      const tp = ins.trust_passport;
+      if (tp) {
+        const line = `${tp.source} · Срез: ${tp.generated_at} · Охват: ${tp.period_label} (${tp.partial_note}) · Отсечено итогов ${fmtRub(tp.excluded_subtotals)} и дублей ${fmtRub(tp.excluded_dups)} · ${tp.privacy_status}`;
+        document.getElementById("trust-passport").textContent = line;
+        document.getElementById("footer-passport").textContent = `Паспорт доверия: ${tp.source} · ${tp.period_label} · ${tp.privacy_status}`;
+      }
+
+      const ct = ins.chart_titles || {};
+      const mapTitles = [
+        ["yearly", "title-yearly", "sub-yearly"],
+        ["monthly", "title-monthly", "sub-monthly"],
+        ["clients", "title-clients", "sub-clients"],
+        ["prepay", "title-prepay", "sub-prepay"],
+        ["product", "title-product", "sub-product"],
+        ["geography", "title-geography", "sub-geography"],
+      ];
+      mapTitles.forEach(([key, tId, sId]) => {
+        if (ct[key]) {
+          const te = document.getElementById(tId);
+          const se = document.getElementById(sId);
+          if (te) te.textContent = ct[key].title;
+          if (se) se.textContent = ct[key].subtitle;
+        }
+      });
+
+      const tl = document.getElementById("takeaway-list");
+      tl.innerHTML = "";
+      (ins.executive_takeaways || []).forEach((item) => {
+        const li = document.createElement("li");
+        li.className = "takeaway-item";
+        const strong = document.createElement("strong");
+        strong.textContent = item.tag + ": ";
+        li.appendChild(strong);
+        li.appendChild(document.createTextNode(item.text));
+        tl.appendChild(li);
+      });
+
+      const wl = document.getElementById("warn-list");
+      wl.innerHTML = "";
+      const warns = ins.data_warnings || [];
+      if (!warns.length) {
+        wl.innerHTML = '<li class="panel-sub">Критических оговорок по качеству данных не обнаружено.</li>';
+      } else {
+        warns.forEach((w) => {
+          const li = document.createElement("li");
+          li.className = "warn-item";
+          li.textContent = w;
+          wl.appendChild(li);
+        });
+      }
+
+      const hg = document.getElementById("hypo-grid");
+      hg.innerHTML = "";
+      (ins.hypotheses || []).forEach((h) => {
+        const card = document.createElement("div");
+        card.className = "hypo-card";
+        card.innerHTML = `
+          <div class="hypo-top">
+            <span class="hypo-pattern"></span>
+            <span class="verdict-pill verdict-${h.verdict_code || "confirmed"}"></span>
+          </div>
+          <div class="hypo-q"></div>
+          <div class="hypo-ev"></div>`;
+        card.querySelector(".hypo-pattern").textContent = h.pattern;
+        card.querySelector(".verdict-pill").textContent = h.verdict;
+        card.querySelector(".hypo-q").textContent = h.hypothesis;
+        card.querySelector(".hypo-ev").textContent = h.evidence;
+        hg.appendChild(card);
+      });
+    }
+
+    function setSelectedYear(yearStr) {
+      SELECTED_YEAR = yearStr;
+      const sel = document.getElementById("month-year-filter");
+      if (sel) sel.value = yearStr;
+      const bar = document.getElementById("cross-filter-bar");
+      const txt = document.getElementById("cross-filter-text");
+      if (bar && txt) {
+        if (yearStr !== "all") {
+          txt.textContent = `Активен кросс-фильтр: помесячные данные за ${yearStr} год`;
+          bar.classList.add("visible");
+        } else {
+          bar.classList.remove("visible");
+        }
+      }
+      if (DATA) {
+        renderYearlyChart(DATA.yearly, DATA.insights);
+        const rows = yearStr === "all" ? DATA.monthly : DATA.monthly.filter((r) => String(r.year) === yearStr);
+        renderMonthlyChart(DATA.monthly, yearStr, MONTHLY_METRIC);
+        renderTable("tbl-monthly", rows);
+      }
+    }
+
+    /* Карта Череповца (только живой режим с мягким фолбэком в офлайне) */
+    const DISTRICT_COLORS = {
+      "Зашекснинский": "#1b76d2",
+      "Заягорбский": "#483e8c",
+      "Индустриальный": "#157f4b",
+      "Северный": "#dc8969",
+      "Пригород / район": "#64748b",
+    };
+
+    function renderCherepovetsMap(points, selectedDistrict) {
+      const container = document.getElementById("cherepovets-map");
+      const summaryEl = document.getElementById("map-summary");
+      if (!container) return;
+      const filtered = selectedDistrict === "all" ? points : points.filter((p) => p.district === selectedDistrict);
+      const totalItems = filtered.reduce((acc, p) => acc + Number(p.items_count || 0), 0);
+      if (summaryEl) summaryEl.textContent = `На карте: ${filtered.length} улиц · ${fmtInt(totalItems)} дверей`;
+
+      if (typeof L === "undefined") {
+        container.innerHTML = '<div style="padding:24px;color:var(--muted);">Карта OpenStreetMap недоступна в офлайне. Векторный график районов выше и таблица топ-улиц ниже работают полностью автономно.</div>';
+        return;
+      }
+      if (!MAP_INSTANCE) {
+        MAP_INSTANCE = L.map("cherepovets-map", { scrollWheelZoom: true }).setView([59.1226, 37.9035], 12);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 18,
+          attribution: "&copy; OpenStreetMap contributors",
+        }).addTo(MAP_INSTANCE);
+        MAP_LAYER = L.layerGroup().addTo(MAP_INSTANCE);
+      }
+      MAP_LAYER.clearLayers();
+      const maxCnt = Math.max(...filtered.map((p) => Number(p.items_count || 1)), 1);
+      const bounds = [];
+      filtered.forEach((p) => {
+        const color = DISTRICT_COLORS[p.district] || "#64748b";
+        const radius = 6 + Math.round((16 * Number(p.items_count || 1)) / maxCnt);
+        const marker = L.circleMarker([p.lat, p.lon], {
+          radius, color: "#ffffff", weight: 1.5, fillColor: color, fillOpacity: 0.82,
+        });
+        marker.bindPopup(
+          `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.45;">
+            <b>${p.street}</b><br/>Район: ${p.district}<br/>
+            Дверей: <b>${fmtInt(p.items_count)}</b> · Клиентов: <b>${fmtInt(p.unique_clients)}</b><br/>
+            Выручка: <b>${fmtRub(p.total_revenue)}</b> · Ср. цена: <b>${fmtRub(p.avg_price)}</b>
+          </div>`
+        );
+        marker.addTo(MAP_LAYER);
+        bounds.push([p.lat, p.lon]);
+      });
+      if (bounds.length > 0 && selectedDistrict !== "all") MAP_INSTANCE.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+      else if (selectedDistrict === "all") MAP_INSTANCE.setView([59.1226, 37.9035], 12);
+    }
+
+    function renderOverview(d) {
+      DATA = d;
+      const modelPill = document.getElementById("model-pill");
+      if (modelPill && d.model) modelPill.textContent = d.model;
+
+      renderInsightsUI(d.insights);
+      renderKpis(d.kpi, d.insights);
+
+      const sel = document.getElementById("month-year-filter");
+      if (sel) {
+        sel.innerHTML = '<option value="all">Все годы (сезонность)</option>';
+        (d.yearly || []).forEach((r) => {
+          const opt = document.createElement("option");
+          opt.value = String(r.year);
+          opt.textContent = r.is_partial_year ? `${r.year} (${r.months_covered} мес.)` : String(r.year);
+          sel.appendChild(opt);
+        });
+        sel.value = SELECTED_YEAR;
+      }
+
+      renderYearlyChart(d.yearly || [], d.insights);
+      const peakYear = d.insights?.peak_year;
+      renderTable("tbl-yearly", d.yearly || [], null, {
+        highlightFn: (r) => peakYear != null && Number(r.year) === Number(peakYear),
+      });
+
+      const mRows = SELECTED_YEAR === "all" ? (d.monthly || []) : (d.monthly || []).filter((r) => String(r.year) === SELECTED_YEAR);
+      renderMonthlyChart(d.monthly || [], SELECTED_YEAR, MONTHLY_METRIC);
+      renderTable("tbl-monthly", mRows);
+
+      renderClientsSection(d.client_summary || [], d.client_yearly || [], d.kpi?.total_revenue || 0);
+      renderPrepayChart(d.prepay || []);
+      renderTable("tbl-client-yearly", d.client_yearly || []);
+      renderTable("tbl-prepay", d.prepay || []);
+
+      renderHorizontalBars("doors-chart", d.product_doors || [], {
+        labelKey: "door_series",
+        valKey: "items_count",
+        title: "Серии дверей",
+        textFn: (r) => `${fmtInt(r.items_count)} (${fmtPct(r.share_pct)})`,
+        tipFn: (r) => [`<strong>${r.door_series}</strong>`, `Позиций: ${fmtInt(r.items_count)} (${fmtPct(r.share_pct)})`, `Выручка: ${fmtRub(r.total_revenue)}`, `Ср. цена: ${fmtRub(r.avg_price)}`],
+      });
+      renderHorizontalBars("locks-chart", d.product_locks || [], {
+        labelKey: "lock_brand",
+        valKey: "items_count",
+        title: "Бренды замков",
+        textFn: (r) => `${fmtInt(r.items_count)} (дов. ${fmtPct(r.closer_share_pct)})`,
+        tipFn: (r) => [`<strong>${r.lock_brand}</strong>`, `Позиций: ${fmtInt(r.items_count)}`, `С доводчиком: ${fmtInt(r.with_closer_cnt)} (${fmtPct(r.closer_share_pct)})`, `Выручка: ${fmtRub(r.total_revenue)}`],
+      });
+      renderTable("tbl-doors", d.product_doors || []);
+      renderTable("tbl-locks", d.product_locks || []);
+      renderTable("tbl-finishes", d.product_finishes || []);
+
+      renderHorizontalBars("districts-chart", d.geo_districts || [], {
+        labelKey: "district",
+        valKey: "items_count",
+        width: 960,
+        leftPad: 220,
+        limit: 10,
+        title: "Районы Череповца и самовывоз",
+        colorFn: (r) => String(r.delivery_mode || "").toLowerCase().includes("самовывоз") ? "var(--accent)" : "var(--primary)",
+        textFn: (r) => `${fmtInt(r.items_count)} (${fmtPct(r.share_pct)}) · ${fmtMln(r.total_revenue)}`,
+        tipFn: (r) => [`<strong>${r.district}</strong>`, `${r.delivery_mode}`, `Позиций: ${fmtInt(r.items_count)} (${fmtPct(r.share_pct)})`, `Выручка: ${fmtRub(r.total_revenue)}`],
+      });
+      renderTable("tbl-districts", d.geo_districts || []);
+
+      const dSel = document.getElementById("district-filter");
+      if (dSel) {
+        const prevDist = dSel.value || "all";
+        const dists = [...new Set((d.geo_streets || []).map((r) => r.district))];
+        dSel.innerHTML = '<option value="all">Все районы</option>';
+        dists.forEach((name) => {
+          const opt = document.createElement("option");
+          opt.value = name; opt.textContent = name;
+          dSel.appendChild(opt);
+        });
+        dSel.value = dists.includes(prevDist) ? prevDist : "all";
+        const sRows = dSel.value === "all" ? (d.geo_streets || []) : (d.geo_streets || []).filter((r) => r.district === dSel.value);
+        renderTable("tbl-streets", sRows.slice(0, 35));
+        renderCherepovetsMap(d.geo_map_points || [], dSel.value);
+      } else {
+        renderTable("tbl-streets", (d.geo_streets || []).slice(0, 35));
+      }
+
+      renderTable("tbl-recon", d.reconciliation || []);
+      renderTable("tbl-dq", d.dq_summary || []);
+      if (document.getElementById("tbl-dups")) renderTable("tbl-dups", d.dups_audit || []);
+    }
+
+    /* Навигация вкладок + синхронизация с URL (?tab=...) */
+    function activateTab(viewName, syncUrl = true) {
+      const targetTab = document.querySelector(`.tab[data-view="${viewName}"]`);
+      const targetView = document.getElementById("view-" + viewName);
+      if (!targetTab || !targetView) return;
+      document.querySelectorAll(".tab").forEach((x) => {
+        x.classList.remove("active");
+        x.setAttribute("aria-selected", "false");
+      });
+      document.querySelectorAll(".view").forEach((x) => x.classList.remove("active"));
+      targetTab.classList.add("active");
+      targetTab.setAttribute("aria-selected", "true");
+      targetView.classList.add("active");
+      if (syncUrl && !IS_SNAPSHOT) {
+        try {
+          const u = new URL(window.location.href);
+          u.searchParams.set("tab", viewName);
+          history.replaceState(null, "", u.toString());
+        } catch (_) {}
+      }
+      if (viewName === "product" && MAP_INSTANCE) setTimeout(() => MAP_INSTANCE.invalidateSize(), 60);
+    }
+
+    document.querySelectorAll(".tab").forEach((t) => {
+      t.addEventListener("click", () => activateTab(t.dataset.view, true));
+    });
+
+    const urlTab = new URLSearchParams(window.location.search).get("tab");
+    if (urlTab) activateTab(urlTab, false);
+
+    document.getElementById("month-year-filter").addEventListener("change", (e) => setSelectedYear(e.target.value));
+    document.getElementById("reset-year-btn").addEventListener("click", () => setSelectedYear("all"));
+    document.querySelectorAll("[data-monthly-metric]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        MONTHLY_METRIC = btn.dataset.monthlyMetric;
+        document.querySelectorAll("[data-monthly-metric]").forEach((b) => b.classList.toggle("active", b === btn));
+        if (DATA) renderMonthlyChart(DATA.monthly || [], SELECTED_YEAR, MONTHLY_METRIC);
+      });
+    });
+
+    const dFilter = document.getElementById("district-filter");
+    if (dFilter) {
+      dFilter.addEventListener("change", (e) => {
+        const dist = e.target.value;
+        const rows = dist === "all" ? (DATA.geo_streets || []) : (DATA.geo_streets || []).filter((r) => r.district === dist);
+        renderTable("tbl-streets", rows.slice(0, 35));
+        renderCherepovetsMap(DATA.geo_map_points || [], dist);
+      });
+    }
+
+    /* Живые обработчики (CRM и SQL-Агент) */
     function downloadMartCsv() {
       if (!LAST_MART) return;
       const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -331,13 +2144,15 @@
     async function askAgent(question) {
       const box = document.getElementById("agent-result");
       const btn = document.getElementById("ask-btn");
+      const hypToggle = document.getElementById("ask-hypothesis-toggle");
+      if (!box || !btn) return;
       btn.disabled = true;
-      box.textContent = "Генерирую SQL-витрину и проверяю числа...";
+      box.textContent = "Строю SQL-витрину, проверяю числа и гипотезу…";
       try {
         const res = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, check_hypothesis: Boolean(hypToggle && hypToggle.checked) }),
         });
         const data = await res.json();
         if (!res.ok) { box.textContent = "Ошибка: " + (data.error || res.status); return; }
@@ -349,13 +2164,13 @@
         const badge = document.createElement("span");
         if (data.fact_check && data.fact_check.verified) {
           badge.className = "badge-ok";
-          badge.textContent = `✅ Проверено по SQL (${data.source} · чисел проверено: ${data.fact_check.checked_count})`;
+          badge.textContent = `Проверено по SQL (${data.source} · чисел сверено: ${data.fact_check.checked_count})`;
         } else {
           badge.className = "badge-warn";
-          badge.textContent = `⚠️ Найдено расхождение с SQL (враньё ИИ поймано): ${(data.fact_check?.suspicious_numbers || []).join(", ")}`;
+          badge.textContent = `Расхождение с SQL: ${(data.fact_check?.suspicious_numbers || []).join(", ")}`;
         }
         const dl = document.createElement("button");
-        dl.className = "btn-ghost"; dl.type = "button"; dl.textContent = "Скачать витрину (CSV)";
+        dl.className = "btn-secondary"; dl.type = "button"; dl.textContent = "Скачать витрину (CSV)";
         dl.addEventListener("click", downloadMartCsv);
         top.appendChild(badge); top.appendChild(dl);
         box.appendChild(top);
@@ -363,6 +2178,20 @@
         const rep = document.createElement("div");
         rep.className = "reply-box"; rep.textContent = data.reply;
         box.appendChild(rep);
+
+        if (data.hypothesis) {
+          const h = data.hypothesis;
+          const hBox = document.createElement("div");
+          hBox.className = "hypo-agent-box";
+          const hVerdict = h.verdict || "Проверено";
+          const hCheck = h.fact_check && h.fact_check.verified ? "цифры подтверждены SQL" : "проверьте цифры вручную";
+          hBox.innerHTML = `<strong>Гипотеза по паттерну:</strong> <span class="verdict-pill verdict-${h.verdict_code || "confirmed"}"></span><div style="margin-top:6px;"></div><div style="margin-top:4px;"></div><div class="panel-sub" style="margin-top:6px;"></div>`;
+          hBox.querySelector(".verdict-pill").textContent = hVerdict;
+          hBox.children[2].textContent = h.statement || "";
+          hBox.children[3].textContent = h.explanation || "";
+          hBox.children[4].textContent = `Проверка гипотезы (${hCheck})${h.sql ? " · SQL: " + h.sql : ""}`;
+          box.appendChild(hBox);
+        }
 
         const pre = document.createElement("pre");
         pre.className = "sql"; pre.textContent = data.sql;
@@ -373,284 +2202,84 @@
         box.appendChild(wrap);
         renderTable("mart-table", data.rows, data.columns);
       } catch (err) {
-        box.textContent = "Ошибка связи: " + err.message;
+        box.textContent = "Ошибка связи с сервером: " + err.message;
       } finally {
         btn.disabled = false;
       }
     }
 
-    document.querySelectorAll(".tab").forEach((t) => {
-      t.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
-        document.querySelectorAll(".view").forEach((x) => x.classList.remove("active"));
-        t.classList.add("active");
-        document.getElementById("view-" + t.dataset.view).classList.add("active");
-        if (t.dataset.view === "product" && MAP_INSTANCE) {
-          setTimeout(() => MAP_INSTANCE.invalidateSize(), 60);
-        }
+    const askForm = document.getElementById("ask-form");
+    if (askForm) {
+      askForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const q = document.getElementById("ask-input").value.trim();
+        if (q) askAgent(q);
       });
-    });
-
-    document.getElementById("ask-form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const q = document.getElementById("ask-input").value.trim();
-      if (q) askAgent(q);
-    });
-
-    document.querySelectorAll(".chip").forEach((c) => {
-      c.addEventListener("click", () => {
-        document.getElementById("ask-input").value = c.textContent;
-        askAgent(c.textContent);
-      });
-    });
-
-    const MONTH_NAMES = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
-
-    function renderMonthlyChart(monthly, selectedYear) {
-      const svg = document.getElementById("monthly-chart");
-      const w = 960, h = 225, pad = 34;
-      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      svg.innerHTML = "";
-      const sums = Array(12).fill(0);
-      monthly.forEach((r) => {
-        if (selectedYear === "all" || String(r.year) === selectedYear) {
-          const m = Number(r.month) - 1;
-          if (m >= 0 && m < 12) sums[m] += Number(r.total_revenue || 0);
-        }
-      });
-      const maxVal = Math.max(...sums, 1);
-      const step = (w - pad * 2) / 12;
-      const ns = "http://www.w3.org/2000/svg";
-      sums.forEach((val, idx) => {
-        const barW = Math.max(20, step - 18);
-        const barH = ((h - 65) * val) / maxVal;
-        const x = pad + idx * step + (step - barW) / 2;
-        const y = h - 30 - barH;
-        const rect = document.createElementNS(ns, "rect");
-        rect.setAttribute("x", x); rect.setAttribute("y", y);
-        rect.setAttribute("width", barW); rect.setAttribute("height", barH);
-        rect.setAttribute("rx", 5); rect.setAttribute("fill", selectedYear === "all" ? "#22d3ee" : "#34d399");
-        svg.appendChild(rect);
-
-        if (val > 0) {
-          const lbl = document.createElementNS(ns, "text");
-          lbl.setAttribute("x", x + barW / 2); lbl.setAttribute("y", y - 6);
-          lbl.setAttribute("text-anchor", "middle"); lbl.setAttribute("fill", "#eef2ff"); lbl.setAttribute("font-size", "11");
-          lbl.textContent = val >= 1e6 ? (val / 1e6).toFixed(1) + "M" : Math.round(val / 1e3) + "K";
-          svg.appendChild(lbl);
-        }
-        const ml = document.createElementNS(ns, "text");
-        ml.setAttribute("x", x + barW / 2); ml.setAttribute("y", h - 10);
-        ml.setAttribute("text-anchor", "middle"); ml.setAttribute("fill", "#94a3b8"); ml.setAttribute("font-size", "12");
-        ml.textContent = MONTH_NAMES[idx];
-        svg.appendChild(ml);
-      });
-    }
-
-    function renderDoorsChart(doors) {
-      const svg = document.getElementById("doors-chart");
-      const top = doors.slice(0, 7);
-      const w = 960, h = 215, left = 190, right = 90;
-      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      svg.innerHTML = "";
-      const maxVal = Math.max(...top.map((r) => r.items_count), 1);
-      const rowH = Math.floor((h - 20) / Math.max(top.length, 1));
-      const ns = "http://www.w3.org/2000/svg";
-      top.forEach((r, i) => {
-        const y = 10 + i * rowH;
-        const barW = ((w - left - right) * r.items_count) / maxVal;
-        const lbl = document.createElementNS(ns, "text");
-        lbl.setAttribute("x", left - 10); lbl.setAttribute("y", y + 17);
-        lbl.setAttribute("text-anchor", "end"); lbl.setAttribute("fill", "#eef2ff"); lbl.setAttribute("font-size", "13");
-        lbl.textContent = r.door_series;
-        svg.appendChild(lbl);
-
-        const rect = document.createElementNS(ns, "rect");
-        rect.setAttribute("x", left); rect.setAttribute("y", y + 4);
-        rect.setAttribute("width", Math.max(4, barW)); rect.setAttribute("height", Math.max(14, rowH - 10));
-        rect.setAttribute("rx", 5); rect.setAttribute("fill", i % 2 === 0 ? "#7c5cff" : "#22d3ee");
-        svg.appendChild(rect);
-
-        const val = document.createElementNS(ns, "text");
-        val.setAttribute("x", left + barW + 8); val.setAttribute("y", y + 17);
-        val.setAttribute("fill", "#94a3b8"); val.setAttribute("font-size", "12");
-        val.textContent = `${r.items_count} (${r.share_pct}%)`;
-        svg.appendChild(val);
-      });
-    }
-
-    const DISTRICT_COLORS = {
-      "Зашекснинский": "#22d3ee",
-      "Заягорбский": "#7c5cff",
-      "Индустриальный": "#34d399",
-      "Северный": "#fbbf24",
-      "Пригород / район": "#f472b6",
-    };
-    let MAP_INSTANCE = null;
-    let MAP_LAYER = null;
-
-    function renderCherepovetsMap(points, selectedDistrict) {
-      const container = document.getElementById("cherepovets-map");
-      const summaryEl = document.getElementById("map-summary");
-      const filtered = selectedDistrict === "all" ? points : points.filter((p) => p.district === selectedDistrict);
-      const totalItems = filtered.reduce((acc, p) => acc + Number(p.items_count || 0), 0);
-      summaryEl.textContent = `На карте: ${filtered.length} улиц · ${fmtInt(totalItems)} дверей (без персональных квартир)`;
-
-      if (typeof L === "undefined") {
-        container.innerHTML = '<div style="padding:24px;color:#94a3b8;">Не удалось загрузить карту Leaflet (нет интернета). Таблица улиц ниже работает полностью офлайн.</div>';
-        return;
-      }
-      if (!MAP_INSTANCE) {
-        MAP_INSTANCE = L.map("cherepovets-map", { scrollWheelZoom: true }).setView([59.1226, 37.9035], 12);
-        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          maxZoom: 18,
-          attribution: "&copy; OpenStreetMap contributors",
-        }).addTo(MAP_INSTANCE);
-        MAP_LAYER = L.layerGroup().addTo(MAP_INSTANCE);
-      }
-      MAP_LAYER.clearLayers();
-      const maxCnt = Math.max(...filtered.map((p) => Number(p.items_count || 1)), 1);
-      const bounds = [];
-      filtered.forEach((p) => {
-        const color = DISTRICT_COLORS[p.district] || "#94a3b8";
-        const radius = 7 + Math.round((18 * Number(p.items_count || 1)) / maxCnt);
-        const marker = L.circleMarker([p.lat, p.lon], {
-          radius,
-          color: "#0b0e17",
-          weight: 1.5,
-          fillColor: color,
-          fillOpacity: 0.78,
+      document.querySelectorAll(".chip").forEach((c) => {
+        c.addEventListener("click", () => {
+          document.getElementById("ask-input").value = c.textContent;
+          askAgent(c.textContent);
         });
-        marker.bindPopup(
-          `<div style="font-family:Segoe UI,sans-serif;font-size:13px;line-height:1.45;">
-            <b>${p.street}</b><br/>
-            Район: ${p.district}<br/>
-            Дверей (позиций): <b>${fmtInt(p.items_count)}</b><br/>
-            Уникальных клиентов: <b>${fmtInt(p.unique_clients)}</b><br/>
-            Выручка: <b>${fmtRub(p.total_revenue)}</b><br/>
-            Средняя цена: <b>${fmtRub(p.avg_price)}</b>
-          </div>`
-        );
-        marker.addTo(MAP_LAYER);
-        bounds.push([p.lat, p.lon]);
       });
-      if (bounds.length > 0 && selectedDistrict !== "all") {
-        MAP_INSTANCE.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
-      } else if (selectedDistrict === "all") {
-        MAP_INSTANCE.setView([59.1226, 37.9035], 12);
-      }
     }
 
-    function renderOverview(d) {
-      DATA = d;
-      document.getElementById("model-pill").textContent = d.model;
-      renderKpis(d.kpi);
-      renderBarChart(d.yearly);
-      renderTable("tbl-yearly", d.yearly);
-
-      const sel = document.getElementById("month-year-filter");
-      const prevYear = sel.value || "all";
-      sel.innerHTML = '<option value="all">Все годы (сезонность Янв–Дек)</option>';
-      d.yearly.forEach((r) => {
-        const opt = document.createElement("option");
-        opt.value = String(r.year); opt.textContent = r.year;
-        sel.appendChild(opt);
+    const crmForm = document.getElementById("crm-form");
+    if (crmForm) {
+      crmForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const q = document.getElementById("crm-input").value.trim();
+        if (!q) return;
+        const status = document.getElementById("crm-status");
+        status.textContent = "Ищу…";
+        const res = await fetch("/api/search?q=" + encodeURIComponent(q));
+        const data = await res.json();
+        status.textContent = `Найдено записей: ${data.count} (показано до 50 свежих)`;
+        const cols = ["year", "order_date", "contract", "fio", "phone_norm", "address", "door_series", "door_size", "ext_finish", "int_finish", "locks_config", "amount_rub", "prepay_rub"];
+        renderTable("tbl-crm", data.results, cols);
       });
-      sel.value = prevYear;
-      const mRows = sel.value === "all" ? d.monthly : d.monthly.filter((r) => String(r.year) === sel.value);
-      renderMonthlyChart(d.monthly, sel.value);
-      renderTable("tbl-monthly", mRows);
+    }
 
-      renderTable("tbl-client-summary", d.client_summary);
-      renderTable("tbl-client-yearly", d.client_yearly);
-      renderTable("tbl-prepay", d.prepay);
-      renderDoorsChart(d.product_doors);
-      renderTable("tbl-doors", d.product_doors);
-      renderTable("tbl-locks", d.product_locks);
-      renderTable("tbl-finishes", d.product_finishes);
-      renderTable("tbl-districts", d.geo_districts);
-
-      const dSel = document.getElementById("district-filter");
-      const prevDist = dSel.value || "all";
-      const dists = [...new Set(d.geo_streets.map((r) => r.district))];
-      dSel.innerHTML = '<option value="all">Все районы</option>';
-      dists.forEach((name) => {
-        const opt = document.createElement("option");
-        opt.value = name; opt.textContent = name;
-        dSel.appendChild(opt);
+    const orderForm = document.getElementById("order-form");
+    if (orderForm) {
+      document.getElementById("new-order-date").value = new Date().toISOString().slice(0, 10);
+      orderForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("order-btn");
+        const status = document.getElementById("order-status");
+        btn.disabled = true;
+        status.textContent = "Сохраняю заказ…";
+        const payload = Object.fromEntries(new FormData(orderForm).entries());
+        try {
+          const res = await fetch("/api/orders", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            status.textContent = "Ошибка: " + (data.error || res.status);
+          } else {
+            status.textContent = `Заказ сохранён (${data.order_key} · ${data.client_type} · ${data.door_series} · ${data.district}). Витрины обновлены.`;
+            orderForm.reset();
+            document.getElementById("new-order-date").value = new Date().toISOString().slice(0, 10);
+            await reloadOverview();
+          }
+        } catch (err) {
+          status.textContent = "Ошибка сети: " + err.message;
+        } finally {
+          btn.disabled = false;
+        }
       });
-      dSel.value = prevDist;
-      const sRows = dSel.value === "all" ? d.geo_streets : d.geo_streets.filter((r) => r.district === dSel.value);
-      renderTable("tbl-streets", sRows.slice(0, 35));
-      renderCherepovetsMap(d.geo_map_points || [], dSel.value);
-
-      renderTable("tbl-recon", d.reconciliation);
-      renderTable("tbl-dq", d.dq_summary);
-      renderTable("tbl-dups", d.dups_audit);
     }
 
     async function reloadOverview() {
+      if (IS_SNAPSHOT) {
+        renderOverview(window.__SNAPSHOT_DATA__);
+        return;
+      }
       const res = await fetch("/api/overview");
       renderOverview(await res.json());
     }
-
-    document.getElementById("month-year-filter").addEventListener("change", (e) => {
-      const y = e.target.value;
-      const rows = y === "all" ? DATA.monthly : DATA.monthly.filter((r) => String(r.year) === y);
-      renderMonthlyChart(DATA.monthly, y);
-      renderTable("tbl-monthly", rows);
-    });
-
-    document.getElementById("district-filter").addEventListener("change", (e) => {
-      const dist = e.target.value;
-      const rows = dist === "all" ? DATA.geo_streets : DATA.geo_streets.filter((r) => r.district === dist);
-      renderTable("tbl-streets", rows.slice(0, 35));
-      renderCherepovetsMap(DATA.geo_map_points || [], dist);
-    });
-
-    document.getElementById("crm-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const q = document.getElementById("crm-input").value.trim();
-      if (!q) return;
-      const status = document.getElementById("crm-status");
-      status.textContent = "Ищу...";
-      const res = await fetch("/api/search?q=" + encodeURIComponent(q));
-      const data = await res.json();
-      status.textContent = `Найдено записей: ${data.count} (показано до 50 свежих)`;
-      const cols = ["year", "order_date", "contract", "fio", "phone_norm", "address", "door_series", "door_size", "ext_finish", "int_finish", "locks_config", "amount_rub", "prepay_rub"];
-      renderTable("tbl-crm", data.results, cols);
-    });
-
-    document.getElementById("new-order-date").value = new Date().toISOString().slice(0, 10);
-    document.getElementById("order-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const form = e.target;
-      const btn = document.getElementById("order-btn");
-      const status = document.getElementById("order-status");
-      btn.disabled = true;
-      status.textContent = "Сохраняю заказ...";
-      const payload = Object.fromEntries(new FormData(form).entries());
-      try {
-        const res = await fetch("/api/orders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          status.textContent = "Ошибка: " + (data.error || res.status);
-        } else {
-          status.textContent = `✅ Заказ сохранён (${data.order_key} · ${data.client_type} · ${data.door_series} · ${data.district}). Все витрины обновлены!`;
-          form.reset();
-          document.getElementById("new-order-date").value = new Date().toISOString().slice(0, 10);
-          await reloadOverview();
-        }
-      } catch (err) {
-        status.textContent = "Ошибка сети: " + err.message;
-      } finally {
-        btn.disabled = false;
-      }
-    });
 
     reloadOverview();
   </script>
