@@ -253,3 +253,42 @@ def test_mcp_server_protocol_and_safety(tmp_path: Path) -> None:
     assert responses[4]["result"]["isError"] is True
     assert responses[5]["result"]["isError"] is True
 
+    # Проверка официальных MCP Tool Annotations (Anthropic MCP Spec 2025/2026)
+    for tool_def in responses[1]["result"]["tools"]:
+        ann = tool_def.get("annotations") or {}
+        assert ann.get("readOnlyHint") is True
+        assert ann.get("destructiveHint") is False
+
+
+def test_sqlite_engine_authorizer_hardening_and_row_cap(tmp_path: Path) -> None:
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    # 1) Агрегирующие витрины v_yearly_kpi и v_client_summary (читающие raw_rows/clients внутри VIEW)
+    #    обязаны свободно работать через set_authorizer!
+    _, _, kpi_rows = sql_agent.run_readonly_sql(db_path, "SELECT * FROM v_yearly_kpi")
+    assert len(kpi_rows) >= 1
+    _, _, cli_sum_rows = sql_agent.run_readonly_sql(db_path, "SELECT * FROM v_client_summary")
+    assert len(cli_sum_rows) >= 1
+
+    # 2) Прямые запросы к clients, raw_rows и sqlite_master обязаны блокироваться движком SQLite
+    for blocked in (
+        "SELECT * FROM clients",
+        'SELECT * FROM "clients"',
+        "SELECT * FROM raw_rows",
+        "SELECT name FROM sqlite_master",
+    ):
+        with pytest.raises(ValueError, match="политикой безопасности"):
+            sql_agent.run_readonly_sql(db_path, blocked)
+
+    # 3) Обход потолка строк через LIMIT 999999 режется через fetchmany(100)
+    _, _, capped = sql_agent.run_readonly_sql(
+        db_path,
+        "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 500) SELECT x FROM cnt LIMIT 999999",
+    )
+    assert len(capped) == 100
+
+

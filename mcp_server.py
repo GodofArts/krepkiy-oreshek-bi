@@ -12,11 +12,12 @@ from typing import Any
 
 from sql_agent import DEFAULT_DB_PATH, run_readonly_sql
 
-SERVER_INFO = {"name": "krepkiy-oreshek-readonly", "version": "1.0.0"}
+SERVER_INFO = {"name": "krepkiy-oreshek-readonly", "version": "1.1.0"}
 SUPPORTED_PROTOCOL = "2024-11-05"
 
-# Защита приватности: через MCP запрещён прямой доступ к таблицам с ФИО и телефонами.
-PII_TABLES_RE = re.compile(r"\b(clients|raw_rows)\b", re.IGNORECASE)
+# Защита приватности: через MCP запрещён прямой доступ к таблицам с ФИО и телефонами
+# (плюс дублируется на уровне движка SQLite через conn.set_authorizer в sql_agent.py).
+PII_TABLES_RE = re.compile(r"\b(clients|raw_rows|sqlite_master|sqlite_schema|sqlite_temp_master)\b", re.IGNORECASE)
 
 TOOLS = [
     {
@@ -30,13 +31,20 @@ TOOLS = [
             "properties": {},
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "Список аналитических витрин",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "query_readonly",
         "description": (
-            "Выполняет безопасный SELECT-запрос (только чтение, авто-LIMIT 100) "
+            "Выполняет безопасный SELECT-запрос (только чтение, потолок 100 строк, set_authorizer) "
             "к аналитическим витринам v_* и таблице orders базы «Крепкий Орешек». "
-            "Прямой доступ к таблицам с личными данными (clients, raw_rows) заблокирован."
+            "Прямой доступ к таблицам с личными данными (clients, raw_rows) и sqlite_master заблокирован."
         ),
         "inputSchema": {
             "type": "object",
@@ -48,6 +56,13 @@ TOOLS = [
             },
             "required": ["sql"],
             "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Безопасный SQL SELECT (Read-Only)",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
 ]
@@ -74,10 +89,10 @@ def list_marts(db_path: Path) -> list[dict[str, Any]]:
 
 
 def query_readonly_safe(db_path: Path, sql: str) -> dict[str, Any]:
-    """Проверяет SQL на отсутствие модификаций и PII-таблиц, затем выполняет SELECT."""
+    """Проверяет SQL на отсутствие модификаций и PII-таблиц, затем выполняет SELECT через set_authorizer."""
     if PII_TABLES_RE.search(sql or ""):
-        raise ValueError("Доступ к таблицам с персональными данными (clients, raw_rows) через MCP запрещён.")
-    safe_sql, cols, rows = run_readonly_sql(db_path, sql)
+        raise ValueError("Доступ к таблицам с персональными данными (clients, raw_rows) и системным таблицам через MCP запрещён.")
+    safe_sql, cols, rows = run_readonly_sql(db_path, sql, block_pii=True)
     return {
         "sql": safe_sql,
         "columns": cols,
