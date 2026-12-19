@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import etl
+import insights
 import sql_agent
 
 WRITE_LOCK = threading.Lock()
@@ -298,7 +299,7 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     total_prepay = round(sum(float(r["total_prepay"] or 0) for r in prepay), 2)
     rev_with_prepay = round(sum(float(r["revenue_with_prepay"] or 0) for r in prepay), 2)
 
-    return {
+    payload: dict[str, Any] = {
         "model": sql_agent.OLLAMA_MODEL,
         "kpi": {
             "total_revenue": total_revenue,
@@ -327,6 +328,8 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
         "geo_streets": geo_streets,
         "geo_map_points": geo_map_points,
     }
+    payload["insights"] = insights.build_analytics_insights(payload)
+    return payload
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -340,24 +343,39 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path in ("/", "/index.html", "/dashboard.html"):
-            html = HTML_FILE.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(html)))
-            self.end_headers()
-            self.wfile.write(html)
-            return
-        if parsed.path == "/api/overview":
-            self.send_json(get_overview_payload(DB_PATH))
-            return
-        if parsed.path == "/api/search":
-            params = urllib.parse.parse_qs(parsed.query)
-            q = (params.get("q") or [""])[0]
-            results = search_clients(q, db_path=DB_PATH)
-            self.send_json({"query": q, "count": len(results), "results": results})
-            return
-        self.send_json({"error": "Маршрут не найден"}, status=404)
+        try:
+            if parsed.path in ("/", "/index.html", "/dashboard.html"):
+                html = HTML_FILE.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+            if parsed.path == "/api/overview":
+                self.send_json(get_overview_payload(DB_PATH))
+                return
+            if parsed.path == "/api/snapshot":
+                import snapshot_export
+
+                snap_html = snapshot_export.build_snapshot_html(DB_PATH).encode("utf-8")
+                fname = f"krepkiy_oreshek_snapshot_{date.today().isoformat()}.html"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(snap_html)))
+                self.end_headers()
+                self.wfile.write(snap_html)
+                return
+            if parsed.path == "/api/search":
+                params = urllib.parse.parse_qs(parsed.query)
+                q = (params.get("q") or [""])[0]
+                results = search_clients(q, db_path=DB_PATH)
+                self.send_json({"query": q, "count": len(results), "results": results})
+                return
+            self.send_json({"error": "Маршрут не найден"}, status=404)
+        except Exception as err:
+            self.send_json({"error": f"Внутренняя ошибка сервера: {err}"}, status=500)
 
     def do_POST(self) -> None:
         if self.path not in ("/api/ask", "/api/orders"):
@@ -370,19 +388,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             self.send_json({"error": "Некорректный JSON"}, status=400)
             return
-        if self.path == "/api/orders":
-            try:
-                created = create_manual_order(data, db_path=DB_PATH)
-                self.send_json(created, status=201)
-            except ValueError as err:
-                self.send_json({"error": str(err)}, status=400)
-            return
-        question = str(data.get("question", "")).strip()
-        if not question:
-            self.send_json({"error": "Введите вопрос для построения витрины"}, status=400)
-            return
-        result = sql_agent.ask_sql_agent(question, db_path=DB_PATH)
-        self.send_json(result)
+        try:
+            if self.path == "/api/orders":
+                try:
+                    created = create_manual_order(data, db_path=DB_PATH)
+                    self.send_json(created, status=201)
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+            question = str(data.get("question", "")).strip()
+            if not question:
+                self.send_json({"error": "Введите вопрос для построения витрины"}, status=400)
+                return
+            check_hypothesis = bool(data.get("check_hypothesis", False))
+            result = sql_agent.ask_sql_agent(question, db_path=DB_PATH, check_hypothesis=check_hypothesis)
+            self.send_json(result)
+        except Exception as err:
+            self.send_json({"error": f"Внутренняя ошибка сервера: {err}"}, status=500)
 
     def log_message(self, format: str, *args: object) -> None:
         return
