@@ -782,6 +782,7 @@
           <!-- LIVE_ONLY_END -->
         </div>
         <div class="passport-line" id="trust-passport">Паспорт доверия данных загружается…</div>
+        <noscript><div class="warn-item" style="margin-top:6px;">В этом просмотрщике отключён JavaScript. Откройте файл в обычном браузере (Chrome, Edge, Safari), чтобы увидеть интерактивные графики и таблицы.</div></noscript>
       </div>
       <div class="actions no-print">
         <button class="btn-secondary" id="theme-toggle" type="button" aria-label="Переключить светлую или тёмную тему">Тёмная тема</button>
@@ -2278,13 +2279,26 @@
       });
     }
 
-    async function reloadOverview() {
-      if (IS_SNAPSHOT) {
-        renderOverview(window.__SNAPSHOT_DATA__);
-        return;
+    window.addEventListener("error", (ev) => {
+      const tp = document.getElementById("trust-passport");
+      if (tp && tp.textContent.includes("загружается")) {
+        tp.textContent = "Ошибка отображения в браузере: " + (ev.message || "неизвестная ошибка JS");
       }
-      const res = await fetch("/api/overview");
-      renderOverview(await res.json());
+    });
+
+    async function reloadOverview() {
+      try {
+        if (IS_SNAPSHOT) {
+          renderOverview(window.__SNAPSHOT_DATA__);
+          return;
+        }
+        const res = await fetch("/api/overview");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        renderOverview(await res.json());
+      } catch (err) {
+        const tp = document.getElementById("trust-passport");
+        if (tp) tp.textContent = "Не удалось загрузить аналитику: " + (err && err.message ? err.message : String(err));
+      }
     }
 
     reloadOverview();

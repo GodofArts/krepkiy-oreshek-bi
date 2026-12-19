@@ -54,6 +54,36 @@ def build_snapshot_html(db_path: Path = DEFAULT_DB_PATH, template_path: Path = T
     # Вырезаем всё, что относится к живому серверу, CRM с ПДн и внешним CDN
     html = LIVE_ONLY_RE.sub("", html)
 
+    # Подставляем период и Паспорт доверия прямо в статический HTML (на случай предпросмотра без JS)
+    ins = safe_payload.get("insights") or {}
+    p_label = (ins.get("period") or {}).get("label") or ""
+    tp = ins.get("trust_passport") or {}
+    if p_label:
+        html = html.replace(
+            'id="period-badge">Загрузка…</span>',
+            f'id="period-badge">{p_label}</span>',
+            1,
+        )
+    if tp:
+        import insights as _ins
+
+        passport_text = (
+            f"{tp.get('source', 'SQLite SSOT')} · Срез: {tp.get('generated_at', '')} · "
+            f"Охват: {tp.get('period_label', p_label)} ({tp.get('partial_note', '')}) · "
+            f"Отсечено итогов {_ins.fmt_rub(tp.get('excluded_subtotals'))} и дублей {_ins.fmt_rub(tp.get('excluded_dups'))} · "
+            f"{tp.get('privacy_status', '0% ПДн')}"
+        )
+        html = html.replace(
+            'id="trust-passport">Паспорт доверия данных загружается…</div>',
+            f'id="trust-passport">{passport_text}</div>',
+            1,
+        )
+        html = html.replace(
+            'id="snapshot-badge" style="display:none;">Автономный снимок · 0% ПДн</span>',
+            'id="snapshot-badge" style="display:inline-block;">Автономный снимок · 0% ПДн</span>',
+            1,
+        )
+
     # Безопасная сериализация JSON внутрь <script> (защита от закрывающего </script>)
     json_blob = json.dumps(safe_payload, ensure_ascii=False).replace("</", "<\\/")
     injection = f"<script>window.__SNAPSHOT_DATA__ = {json_blob};</script>"
