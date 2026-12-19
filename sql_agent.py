@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,25 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = PROJECT_DIR / "data" / "krepkiy_oreshek.db"
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/chat")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
+
+MAX_SQL_ROWS = 100
+MAX_SQL_TIMEOUT_SEC = 2.0
+MAX_SQL_VM_STEPS = 500_000
+
+BLOCKED_DIRECT_TABLES_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[\"`\[]*(clients|raw_rows|sqlite_master|sqlite_schema|sqlite_temp_master|sqlite_temp_schema)[\"`\]]*(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+
+BLOCKED_PII_COLUMNS = {
+    "display_name",
+    "fio_raw",
+    "fio_norm",
+    "phone_raw",
+    "phone_norm",
+    "address_raw",
+    "client_key",
+}
 
 FORBIDDEN_SQL = re.compile(
     r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|PRAGMA|VACUUM|REPLACE|REINDEX|TRIGGER)\b",
@@ -54,7 +74,7 @@ SUMMARY_PROMPT = (
 )
 
 
-def validate_readonly_sql(sql: str) -> str:
+def validate_readonly_sql(sql: str, *, block_pii: bool = False) -> str:
     cleaned = sql.strip()
     cleaned = re.sub(r"^```(?:sql)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned).strip()
@@ -63,24 +83,97 @@ def validate_readonly_sql(sql: str) -> str:
         raise ValueError("Пустой SQL-запрос.")
     if ";" in cleaned:
         raise ValueError("Запрещено выполнять несколько SQL-инструкций сразу.")
-    if not re.match(r"^(SELECT|WITH)\b", cleaned, flags=re.IGNORECASE):
+    # Удаляем SQL-комментарии перед проверкой ключевых слов и таблиц
+    no_comments = re.sub(r"/\*.*?\*/", " ", cleaned, flags=re.DOTALL)
+    no_comments = re.sub(r"--[^\n]*", " ", no_comments)
+    if not re.match(r"^(SELECT|WITH)\b", no_comments.strip(), flags=re.IGNORECASE):
         raise ValueError("Разрешены только SELECT-запросы (только чтение).")
-    if FORBIDDEN_SQL.search(cleaned):
+    if FORBIDDEN_SQL.search(no_comments):
         raise ValueError("Запрос содержит запрещённые модифицирующие команды SQL.")
-    if not re.search(r"\bLIMIT\b", cleaned, flags=re.IGNORECASE):
-        cleaned = f"{cleaned} LIMIT 100"
+    if block_pii and BLOCKED_DIRECT_TABLES_RE.search(no_comments):
+        raise ValueError(
+            "Доступ заблокирован политикой безопасности SQLite: прямые запросы к таблицам clients, raw_rows и sqlite_master запрещены."
+        )
+    if not re.search(r"\bLIMIT\b", no_comments, flags=re.IGNORECASE):
+        cleaned = f"{cleaned} LIMIT {MAX_SQL_ROWS}"
     return cleaned
 
 
-def run_readonly_sql(db_path: Path, sql: str) -> tuple[str, list[str], list[list[Any]]]:
-    safe_sql = validate_readonly_sql(sql)
+def _make_readonly_authorizer(*, block_pii: bool = True):
+    """Авторизатор движка SQLite: только чтение, запрет системных таблиц и PII-колонок."""
+    allowed_actions = {
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+    }
+    if hasattr(sqlite3, "SQLITE_RECURSIVE"):
+        allowed_actions.add(sqlite3.SQLITE_RECURSIVE)
+
+    def _authorizer(
+        action: int,
+        arg1: str | None,
+        arg2: str | None,
+        dbname: str | None,
+        source: str | None,
+    ) -> int:
+        if action not in allowed_actions:
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_READ:
+            table_lower = (arg1 or "").lower()
+            col_lower = (arg2 or "").lower()
+            if table_lower in {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"}:
+                return sqlite3.SQLITE_DENY
+            if block_pii and table_lower in {"clients", "raw_rows"}:
+                # Ни одна аналитическая витрина v_* не читает ФИО, телефоны и адреса:
+                # блокируем PII-колонки физически на уровне движка SQLite.
+                if col_lower in BLOCKED_PII_COLUMNS:
+                    return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    return _authorizer
+
+
+def run_readonly_sql(
+    db_path: Path,
+    sql: str,
+    *,
+    block_pii: bool = True,
+    max_rows: int = MAX_SQL_ROWS,
+    timeout_sec: float = MAX_SQL_TIMEOUT_SEC,
+) -> tuple[str, list[str], list[list[Any]]]:
+    safe_sql = validate_readonly_sql(sql, block_pii=block_pii)
+    cap = max(1, min(int(max_rows), MAX_SQL_ROWS))
     conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    started = time.monotonic()
+    vm_ticks = 0
+
+    def _progress_guard() -> int:
+        nonlocal vm_ticks
+        vm_ticks += 10_000
+        if vm_ticks > MAX_SQL_VM_STEPS or (time.monotonic() - started) > timeout_sec:
+            return 1  # прерывает запрос (OperationalError: interrupted)
+        return 0
+
     try:
+        conn.set_authorizer(_make_readonly_authorizer(block_pii=block_pii))
+        conn.set_progress_handler(_progress_guard, 10_000)
         cur = conn.execute(safe_sql)
         cols = [d[0] for d in cur.description] if cur.description else []
-        rows = [list(r) for r in cur.fetchall()]
+        rows = [list(r) for r in cur.fetchmany(cap)]
         return safe_sql, cols, rows
+    except sqlite3.DatabaseError as err:
+        msg = str(err).lower()
+        if "not authorized" in msg or "prohibited" in msg:
+            raise ValueError(
+                "Доступ заблокирован политикой безопасности SQLite (запрещены PII-колонки, системные таблицы и модификации)."
+            ) from err
+        if "interrupted" in msg:
+            raise ValueError(
+                "Запрос прерван по таймауту безопасности (слишком тяжёлый SQL-запрос)."
+            ) from err
+        raise
     finally:
+        conn.set_progress_handler(None, 0)
         conn.close()
 
 
