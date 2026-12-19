@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
+import base64
+import hmac
 import json
+import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from datetime import date
@@ -19,6 +25,8 @@ import insights
 import sql_agent
 
 WRITE_LOCK = threading.Lock()
+ASK_LOCK = threading.Lock()
+AUTH_LOCK = threading.Lock()
 
 HOST = "127.0.0.1"
 PORT = 8780
@@ -27,6 +35,15 @@ DEFAULT_DB_PATH = PROJECT_DIR / "data" / "krepkiy_oreshek.db"
 HTML_FILE = PROJECT_DIR / "dashboard.html"
 COORDS_FILE = PROJECT_DIR / "cherepovets_coords.json"
 DB_PATH = DEFAULT_DB_PATH
+
+# Настройки гостевого режима (--share-readonly): 0% ПДн, без CRM, с HTTP Basic Auth
+SHARE_READONLY = False
+SHARE_USER = "demo"
+SHARE_PIN = ""
+AUTH_FAIL_WINDOW_SEC = 300.0
+AUTH_FAIL_LIMIT = 10
+AUTH_FAILS: dict[str, list[float]] = {}
+CRM_ONLY_RE = re.compile(r"<!--\s*CRM_ONLY_START\s*-->.*?<!--\s*CRM_ONLY_END\s*-->", re.DOTALL)
 
 
 def load_street_coords() -> dict[str, list[float]]:
@@ -332,28 +349,123 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     return payload
 
 
+def _generate_share_pin() -> str:
+    """Генерирует криптостойкий одноразовый пароль для гостевого доступа (никогда не хардкодится)."""
+    digits = "".join(str(secrets.randbelow(10)) for _ in range(6))
+    return f"oreshek-{digits}"
+
+
+def _render_dashboard_html(*, share_readonly: bool = False) -> bytes:
+    html = HTML_FILE.read_text(encoding="utf-8")
+    if share_readonly:
+        html = CRM_ONLY_RE.sub("", html)
+        html = html.replace(
+            'id="snapshot-badge" style="display:none;">Автономный снимок · 0% ПДн</span>',
+            'id="snapshot-badge" style="display:inline-block;">Гостевой доступ Read-Only · 0% ПДн</span>',
+            1,
+        )
+    return html.encode("utf-8")
+
+
+def _sanitize_overview_for_share(payload: dict[str, Any]) -> dict[str, Any]:
+    """Удаляет любые детализированные таблицы аудита строк из ответа в гостевом режиме."""
+    safe = dict(payload)
+    safe["dups_audit"] = []
+    return safe
+
+
 class DashboardHandler(BaseHTTPRequestHandler):
+    def _client_key(self) -> str:
+        cf_ip = (self.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip
+        xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        if xff:
+            return xff
+        return str(self.client_address[0] if self.client_address else "local")
+
+    def _add_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if SHARE_READONLY:
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+
+    def _check_share_auth(self) -> bool:
+        """Проверяет HTTP Basic Auth и защиту от перебора в режиме --share-readonly."""
+        if not SHARE_READONLY:
+            return True
+
+        client = self._client_key()
+        now = time.monotonic()
+        with AUTH_LOCK:
+            recent = [t for t in AUTH_FAILS.get(client, []) if (now - t) < AUTH_FAIL_WINDOW_SEC]
+            AUTH_FAILS[client] = recent
+            if len(recent) >= AUTH_FAIL_LIMIT:
+                self.send_json({"error": "Слишком много неверных попыток входа. Повторите через 5 минут."}, status=429)
+                return False
+
+        auth_header = (self.headers.get("Authorization") or "").strip()
+        ok = False
+        if auth_header.lower().startswith("basic ") and SHARE_PIN:
+            b64_part = auth_header[6:].strip()
+            try:
+                decoded = base64.b64decode(b64_part).decode("utf-8")
+                if ":" in decoded:
+                    user_in, pin_in = decoded.split(":", 1)
+                    user_ok = hmac.compare_digest(user_in, SHARE_USER)
+                    pin_ok = hmac.compare_digest(pin_in, SHARE_PIN)
+                    ok = user_ok and pin_ok
+            except Exception:
+                ok = False
+
+        if ok:
+            with AUTH_LOCK:
+                AUTH_FAILS.pop(client, None)
+            return True
+
+        if auth_header:
+            with AUTH_LOCK:
+                AUTH_FAILS.setdefault(client, []).append(now)
+
+        body = "Требуется авторизация (гостевой доступ Read-Only).".encode("utf-8")
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Krepkiy Oreshek Read-Only Demo", charset="UTF-8"')
+        self._add_security_headers()
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def send_json(self, payload: dict[str, Any], status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self._add_security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        if not self._check_share_auth():
+            return
         parsed = urllib.parse.urlparse(self.path)
         try:
             if parsed.path in ("/", "/index.html", "/dashboard.html"):
-                html = HTML_FILE.read_bytes()
+                html = _render_dashboard_html(share_readonly=SHARE_READONLY)
                 self.send_response(200)
+                self._add_security_headers()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html)))
                 self.end_headers()
                 self.wfile.write(html)
                 return
             if parsed.path == "/api/overview":
-                self.send_json(get_overview_payload(DB_PATH))
+                ov = get_overview_payload(DB_PATH)
+                if SHARE_READONLY:
+                    ov = _sanitize_overview_for_share(ov)
+                self.send_json(ov)
                 return
             if parsed.path == "/api/snapshot":
                 import snapshot_export
@@ -361,6 +473,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 snap_html = snapshot_export.build_snapshot_html(DB_PATH).encode("utf-8")
                 fname = f"krepkiy_oreshek_snapshot_{date.today().isoformat()}.html"
                 self.send_response(200)
+                self._add_security_headers()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
                 self.send_header("Content-Length", str(len(snap_html)))
@@ -368,6 +481,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.wfile.write(snap_html)
                 return
             if parsed.path == "/api/search":
+                if SHARE_READONLY:
+                    self.send_json({"error": "Поиск по CRM отключён в гостевом режиме (0% ПДн)."}, status=403)
+                    return
                 params = urllib.parse.parse_qs(parsed.query)
                 q = (params.get("q") or [""])[0]
                 results = search_clients(q, db_path=DB_PATH)
@@ -378,8 +494,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json({"error": f"Внутренняя ошибка сервера: {err}"}, status=500)
 
     def do_POST(self) -> None:
+        if not self._check_share_auth():
+            return
         if self.path not in ("/api/ask", "/api/orders"):
             self.send_json({"error": "Маршрут не найден"}, status=404)
+            return
+        if self.path == "/api/orders" and SHARE_READONLY:
+            self.send_json({"error": "Запись в базу отключена в гостевом режиме Read-Only."}, status=403)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -401,7 +522,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Введите вопрос для построения витрины"}, status=400)
                 return
             check_hypothesis = bool(data.get("check_hypothesis", False))
-            result = sql_agent.ask_sql_agent(question, db_path=DB_PATH, check_hypothesis=check_hypothesis)
+            with ASK_LOCK:
+                result = sql_agent.ask_sql_agent(question, db_path=DB_PATH, check_hypothesis=check_hypothesis)
             self.send_json(result)
         except Exception as err:
             self.send_json({"error": f"Внутренняя ошибка сервера: {err}"}, status=500)
@@ -411,14 +533,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    global SHARE_READONLY, SHARE_USER, SHARE_PIN, PORT
+
+    parser = argparse.ArgumentParser(description="BI-дашборд и SQL-агент «Крепкий Орешек»")
+    parser.add_argument("--no-browser", action="store_true", help="Не открывать браузер автоматически")
+    parser.add_argument("--port", type=int, default=PORT, help=f"Порт HTTP-сервера (по умолчанию {PORT})")
+    parser.add_argument(
+        "--share-readonly",
+        action="store_true",
+        help="Безопасный гостевой режим для удалённой ссылки: Basic Auth, 0% ПДн (CRM и запись отключены), только дашборд + SQL-Агент",
+    )
+    parser.add_argument("--user", default="demo", help="Логин для --share-readonly (по умолчанию demo)")
+    parser.add_argument("--pin", default="", help="Пароль для --share-readonly (если пусто — генерируется автоматически)")
+    args = parser.parse_args()
+
     if not DB_PATH.exists():
         print(f"База данных не найдена: {DB_PATH}. Сначала запустите etl.py.")
         sys.exit(1)
+
+    PORT = int(args.port)
+    SHARE_READONLY = bool(args.share_readonly)
+    if SHARE_READONLY:
+        SHARE_USER = (args.user or "demo").strip() or "demo"
+        SHARE_PIN = (args.pin or os.getenv("KO_SHARE_PIN", "")).strip() or _generate_share_pin()
+
     server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
     url = f"http://{HOST}:{PORT}"
-    print(f"BI-дашборд «Крепкий Орешек» запущен: {url}")
-    print("Для остановки нажмите Ctrl+C.")
-    if "--no-browser" not in sys.argv:
+    print(f"BI-дашборд «Крепкий Орешек» запущен: {url}", flush=True)
+    if SHARE_READONLY:
+        print("=" * 64, flush=True)
+        print("ГОСТЕВОЙ РЕЖИМ READ-ONLY АКТИВЕН (0% ПДн · CRM и запись заблокированы)", flush=True)
+        print(f"  Логин:  {SHARE_USER}", flush=True)
+        print(f"  Пароль: {SHARE_PIN}", flush=True)
+        print("  Заголовки безопасности: X-Robots-Tag: noindex, Cache-Control: no-store", flush=True)
+        print(f"  Для ссылки с телефона во 2-м окне запустите туннель на {url}", flush=True)
+        print("=" * 64, flush=True)
+    print("Для остановки нажмите Ctrl+C.", flush=True)
+    if not args.no_browser and not SHARE_READONLY:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         server.serve_forever()

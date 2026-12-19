@@ -408,4 +408,99 @@ def test_sql_agent_hypothesis_check_readonly_and_fact_checked(tmp_path: Path, mo
     assert hyp["fact_check"]["verified"] is True
 
 
+def test_share_readonly_mode_auth_blocks_crm_and_allows_sql_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    src_dir = tmp_path / "excels"
+    src_dir.mkdir()
+    build_synthetic_excels(src_dir)
+    db_path = tmp_path / "test.db"
+    etl.run_etl(src_dir, db_path)
+
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    monkeypatch.setattr(dashboard, "SHARE_READONLY", True)
+    monkeypatch.setattr(dashboard, "SHARE_USER", "demo")
+    monkeypatch.setattr(dashboard, "SHARE_PIN", "test-pin-991")
+    dashboard.AUTH_FAILS.clear()
+    monkeypatch.setattr(sql_agent, "_call_ollama", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("offline")))
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.DashboardHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{port}"
+
+    auth_ok = "Basic " + base64.b64encode(b"demo:test-pin-991").decode("ascii")
+    auth_bad = "Basic " + base64.b64encode(b"demo:wrong").decode("ascii")
+
+    try:
+        # 1) Без пароля и с неверным паролем -> 401
+        for hdrs in ({}, {"Authorization": auth_bad}):
+            req = urllib.request.Request(f"{base}/", headers=hdrs)
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(req, timeout=5)
+            assert exc.value.code == 401
+
+        # 2) С верным паролем: главная открывается, CRM вырезана, SQL-Агент на месте, заголовки безопасности стоят
+        req = urllib.request.Request(f"{base}/", headers={"Authorization": auth_ok})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+            assert resp.status == 200
+            assert "noindex" in (resp.headers.get("X-Robots-Tag") or "")
+            assert 'id="view-crm"' not in html
+            assert 'id="view-agent"' in html
+
+        # 3) /api/overview без ПДн и без dups_audit
+        req = urllib.request.Request(f"{base}/api/overview", headers={"Authorization": auth_ok})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            ov = json.loads(resp.read().decode("utf-8"))
+            assert ov["dups_audit"] == []
+            raw_ov = json.dumps(ov, ensure_ascii=False)
+            for pii in ("Иванов", "Петров", "89211112233"):
+                assert pii not in raw_ov
+
+        # 4) /api/search и POST /api/orders физически заблокированы (403)
+        with pytest.raises(urllib.error.HTTPError) as exc_s:
+            urllib.request.urlopen(
+                urllib.request.Request(f"{base}/api/search?q=2233", headers={"Authorization": auth_ok}),
+                timeout=5,
+            )
+        assert exc_s.value.code == 403
+
+        with pytest.raises(urllib.error.HTTPError) as exc_o:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"{base}/api/orders",
+                    data=json.dumps({"fio": "Хакер", "amount": 100}).encode("utf-8"),
+                    headers={"Authorization": auth_ok, "Content-Type": "application/json"},
+                    method="POST",
+                ),
+                timeout=5,
+            )
+        assert exc_o.value.code == 403
+
+        # 5) SQL-Агент (/api/ask) работает и проверяет цифры
+        req = urllib.request.Request(
+            f"{base}/api/ask",
+            data=json.dumps({"question": "Покажи выручку по годам", "check_hypothesis": True}).encode("utf-8"),
+            headers={"Authorization": auth_ok, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            ask_data = json.loads(resp.read().decode("utf-8"))
+            assert resp.status == 200
+            assert ask_data["fact_check"]["verified"] is True
+            assert ask_data["hypothesis"] is not None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+
 
