@@ -33,6 +33,7 @@ SAFE_SNAPSHOT_KEYS = (
 )
 
 LIVE_ONLY_RE = re.compile(r"<!--\s*LIVE_ONLY_START\s*-->.*?<!--\s*LIVE_ONLY_END\s*-->", re.DOTALL)
+ADMIN_ONLY_RE = re.compile(r"<!--\s*ADMIN_ONLY_START\s*-->.*?<!--\s*ADMIN_ONLY_END\s*-->", re.DOTALL)
 
 
 def _sanitize_overview_for_snapshot(overview: dict[str, Any]) -> dict[str, Any]:
@@ -51,8 +52,9 @@ def build_snapshot_html(db_path: Path = DEFAULT_DB_PATH, template_path: Path = T
     safe_payload = _sanitize_overview_for_snapshot(overview)
     html = template_path.read_text(encoding="utf-8")
 
-    # Вырезаем всё, что относится к живому серверу, CRM с ПДн и внешним CDN
+    # Вырезаем всё, что относится к живому серверу, CRM с ПДн, админке и внешним CDN
     html = LIVE_ONLY_RE.sub("", html)
+    html = ADMIN_ONLY_RE.sub("", html)
 
     # Подставляем период и Паспорт доверия прямо в статический HTML (на случай предпросмотра без JS)
     ins = safe_payload.get("insights") or {}

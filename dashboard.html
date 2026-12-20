@@ -712,6 +712,52 @@
       font-size: 13.5px;
       line-height: 1.5;
     }
+    details.trace-box {
+      margin: 10px 0;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 12px;
+      font-size: 12.5px;
+    }
+    details.trace-box summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+    .trace-list { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+    .pill-spec {
+      display: inline-block;
+      background: var(--primary-soft);
+      color: var(--primary);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .token-once {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: var(--radius);
+      margin: 10px 0;
+      font-family: Consolas, monospace;
+      font-size: 12.5px;
+      word-break: break-all;
+    }
+    .skill-chip {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--primary);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .skill-chip:hover { background: var(--primary); color: #fff; }
 
     footer.doc-footer {
       max-width: 1320px;
@@ -754,7 +800,7 @@
       }
       body { background: #ffffff; color: #111111; }
       .no-print, .nav-bar, .actions, .panel-controls, .cross-filter,
-      #view-crm, #view-agent, #panel-map, #chart-tooltip { display: none !important; }
+      #view-crm, #view-agent, #view-marketing, #view-admin, #panel-map, #chart-tooltip { display: none !important; }
       main.wrap { max-width: none; padding: 10px 0; }
       .view { display: block !important; }
       .panel, .kpi, .brief-card, .hypo-card, .factoid {
@@ -801,10 +847,14 @@
       <button class="tab" type="button" role="tab" aria-selected="false" data-view="product">Продукт и география</button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-view="dq">Качество данных</button>
       <!-- LIVE_ONLY_START -->
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="marketing">Сайт и маркетинг</button>
       <!-- CRM_ONLY_START -->
-      <button class="tab" type="button" role="tab" aria-selected="false" data-view="crm">Поиск клиента (CRM)</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="crm">CRM и 1С-импорт</button>
       <!-- CRM_ONLY_END -->
-      <button class="tab" type="button" role="tab" aria-selected="false" data-view="agent">SQL-Агент и гипотезы</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="agent">ИИ-Рой CRM</button>
+      <!-- ADMIN_ONLY_START -->
+      <button class="tab" type="button" role="tab" aria-selected="false" data-view="admin">Админ / Control Plane</button>
+      <!-- ADMIN_ONLY_END -->
       <!-- LIVE_ONLY_END -->
     </div>
   </nav>
@@ -1073,9 +1123,69 @@
     </section>
 
     <!-- LIVE_ONLY_START -->
+    <!-- 4.5. САЙТ И МАРКЕТИНГ (0% ПДн: Яндекс Метрика, Вебмастер, каталог krepkii-oreshek.ru) -->
+    <section class="view" id="view-marketing">
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Сквозная воронка сайта: Яндекс Метрика (30 дней) и Яндекс Вебмастер</h2>
+            <p class="panel-sub" id="mkt-sync-status">Данные кэшируются локально в SQLite (0% ПДн; токены скрыты от LLM)</p>
+          </div>
+          <!-- CRM_ONLY_START -->
+          <div class="panel-controls no-print">
+            <button class="btn-primary" id="mkt-sync-btn" type="button">Обновить сайт и Яндекс</button>
+          </div>
+          <!-- CRM_ONLY_END -->
+        </div>
+        <div class="kpi-grid" id="mkt-kpi-grid" style="margin-bottom:14px;"></div>
+        <div class="two-col">
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;">Цели Яндекс Метрики (лиды и клики за 30 дней)</h3>
+            <div class="table-wrap" id="tbl-mkt-goals"></div>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px;font-size:14px;">Топ поисковых запросов (Яндекс Вебмастер)</h3>
+            <div class="table-wrap" id="tbl-mkt-queries"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Каталог нового сайта krepkii-oreshek.ru (локальный индекс FTS5)</h2>
+            <p class="panel-sub">Read-only справочник категорий, характеристик, 8 цветов окраски, гарантии и FAQ</p>
+          </div>
+        </div>
+        <form class="ask-form" id="cat-search-form">
+          <input id="cat-search-input" type="text" autocomplete="off" placeholder="Например: терморазрыв, противопожарные EI-60, гарантия, антрацит…" />
+          <button class="btn-secondary" type="submit">Найти в каталоге</button>
+        </form>
+        <div class="table-wrap" id="tbl-mkt-catalog"></div>
+      </article>
+    </section>
+
     <!-- CRM_ONLY_START -->
-    <!-- 5. ПОИСК КЛИЕНТА (CRM) -->
+    <!-- 5. ПОИСК КЛИЕНТА (CRM) И БЕЗОПАСНЫЙ ИМПОРТ 1С -->
     <section class="view" id="view-crm">
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Безопасный импорт выгрузок 1С (CSV / XLSX)</h2>
+            <p class="panel-sub" id="inbox-dir-label">Папка: data/inbox_1c/ · Dry-Run → State Hash → Подтверждение → Автобэкап SQLite → Откат в 1 клик</p>
+          </div>
+          <div class="panel-controls no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-secondary" id="inbox-refresh-btn" type="button">Обновить папку</button>
+            <button class="btn-secondary" id="inbox-rollback-btn" type="button">Откатить последний импорт</button>
+          </div>
+        </div>
+        <div id="inbox-status" class="panel-sub" aria-live="polite" style="margin-bottom:8px;">Нажмите «Обновить папку», чтобы увидеть файлы 1С.</div>
+        <div class="table-wrap" id="tbl-inbox-files"></div>
+        <div id="inbox-preview-box" style="display:none;margin-top:12px;"></div>
+        <h3 style="margin:14px 0 6px;font-size:13.5px;">Последние батчи импорта и атомарные бэкапы</h3>
+        <div class="table-wrap" id="tbl-inbox-batches"></div>
+      </article>
+
       <article class="panel">
         <div class="panel-head">
           <div class="panel-titles">
@@ -1096,7 +1206,7 @@
         <div class="panel-head">
           <div class="panel-titles">
             <h2>Добавить новый заказ в SQLite SSOT</h2>
-            <p class="panel-sub">Исходные файлы Excel не изменяются; запись идёт только в базу SQLite</p>
+            <p class="panel-sub">Исходные файлы Excel не изменяются; вручную внесённые поля клиента автоматически защищаются от затирания 1С</p>
           </div>
         </div>
         <form id="order-form">
@@ -1124,27 +1234,26 @@
     </section>
     <!-- CRM_ONLY_END -->
 
-    <!-- 6. SQL-АГЕНТ И ПРОВЕРКА ГИПОТЕЗ -->
+    <!-- 6. ИИ-РОЙ CRM (ОРКЕСТРАТОР + 4 СПЕЦИАЛИСТА + КРИТИК/ASSESSOR) -->
     <section class="view" id="view-agent">
       <article class="panel">
         <div class="panel-head">
           <div class="panel-titles">
-            <h2>SQL-Агент (витрины v_*) + Детектор вранья + Проверка гипотез</h2>
-            <p class="panel-sub">Соблюдает аналитические стандарты (IBCS, zlab-princeton, Яндекс ШАД) и проверяет каждое число по SQL</p>
+            <h2>ИИ-Рой CRM: Оркестратор + 4 специалиста + Критик (Assessor)</h2>
+            <p class="panel-sub" id="swarm-role-subtitle">Tool-Level RBAC · IBCS / zlab-princeton / Яндекс ШАД · Свёрнутые рассуждения и улики</p>
           </div>
         </div>
+        <div class="chips" id="crm-skills-bar"></div>
         <div class="chips">
           <button class="chip" type="button">Почему упала выручка после 2019 года?</button>
           <button class="chip" type="button">Топ-5 самых прибыльных месяцев за все годы</button>
-          <button class="chip" type="button">В каком году была самая высокая доля предоплаты?</button>
           <button class="chip" type="button">Сравни B2C и B2B по повторным заказам и среднему чеку</button>
           <button class="chip" type="button">Какие серии дверей самые популярные и доходные?</button>
-          <button class="chip" type="button">Сколько выручки отсекли из-за итогов Excel и дублей?</button>
         </div>
         <form class="ask-form" id="ask-form">
-          <label for="ask-input" class="skip-link">Аналитический вопрос</label>
-          <input id="ask-input" type="text" autocomplete="off" placeholder="Задайте аналитический вопрос по базе…" required />
-          <button class="btn-primary" id="ask-btn" type="submit">Построить витрину</button>
+          <label for="ask-input" class="skip-link">Вопрос к ИИ-Рою CRM</label>
+          <input id="ask-input" type="text" autocomplete="off" placeholder="Задайте вопрос: выручка, Яндекс Метрика, каталог дверей, клиенты или папка 1С…" required />
+          <button class="btn-primary" id="ask-btn" type="submit">Спросить ИИ-Рой</button>
         </form>
         <label class="check-label">
           <input type="checkbox" id="ask-hypothesis-toggle" checked />
@@ -1153,6 +1262,103 @@
         <div id="agent-result" aria-live="polite"></div>
       </article>
     </section>
+
+    <!-- ADMIN_ONLY_START -->
+    <!-- 7. АДМИН-ПАНЕЛЬ / ADMIN CONTROL PLANE -->
+    <section class="view" id="view-admin">
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Admin Control Plane · Вход администратора</h2>
+            <p class="panel-sub">Введите Admin PIN из консоли запуска или .env (KO_ADMIN_PIN). Менеджерам офиса этот раздел недоступен.</p>
+          </div>
+        </div>
+        <form class="ask-form" id="admin-auth-form">
+          <input id="admin-pin-input" type="password" autocomplete="off" placeholder="Admin PIN (например admin-123456)…" required />
+          <button class="btn-primary" type="submit">Открыть Control Plane</button>
+          <button class="btn-secondary" id="admin-logout-btn" type="button">Выйти</button>
+        </form>
+        <div id="admin-auth-status" class="panel-sub" aria-live="polite">Ожидается ввод Admin PIN.</div>
+      </article>
+
+      <div id="admin-workspace" style="display:none;">
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-titles">
+              <h2>Реестр устройств и Heartbeat (готовность к Timeweb)</h2>
+              <p class="panel-sub">Токены хранятся в SQLite только как SHA-256 хеш; heartbeat передаёт 0% ПДн</p>
+            </div>
+            <div class="panel-controls no-print">
+              <button class="btn-secondary" id="admin-refresh-btn" type="button">Обновить</button>
+            </div>
+          </div>
+          <div class="kpi-grid" id="admin-health-grid" style="margin-bottom:12px;"></div>
+          <form class="ask-form" id="device-reg-form">
+            <input id="device-name-input" type="text" placeholder="Название ПК (напр. Офис Череповец — ПК менеджера)…" required />
+            <select id="device-role-select" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);">
+              <option value="office">office (Офисный ПК)</option>
+              <option value="admin">admin (Ноутбук админа)</option>
+              <option value="readonly_kiosk">readonly_kiosk (Витрина 0% ПДн)</option>
+            </select>
+            <button class="btn-primary" type="submit">Выпустить токен устройства</button>
+          </form>
+          <div id="device-token-once"></div>
+          <div class="table-wrap" id="tbl-admin-devices"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-titles">
+              <h2>Универсальный LLM-адаптер (CPU-only / любая модель Ollama / API)</h2>
+              <p class="panel-sub">Поддерживает rules_lite, динамический список /api/tags из Ollama, OpenAI-compat, Anthropic и Gemini</p>
+            </div>
+            <div class="panel-controls no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn-secondary" id="ollama-tags-btn" type="button">Модели Ollama (/api/tags)</button>
+              <button class="btn-secondary" id="llm-test-btn" type="button">Проверить связь</button>
+            </div>
+          </div>
+          <div id="llm-status" class="panel-sub" aria-live="polite" style="margin-bottom:8px;"></div>
+          <div id="ollama-tags-box" class="chips" style="margin-bottom:10px;"></div>
+          <div class="table-wrap" id="tbl-llm-profiles" style="margin-bottom:12px;"></div>
+          <form id="llm-profile-form">
+            <div class="form-grid">
+              <label>Название профиля<input name="name" type="text" placeholder="Напр. Ollama DeepSeek / Qwen" required /></label>
+              <label>Провайдер
+                <select name="provider" style="padding:8px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);">
+                  <option value="ollama">ollama (локально)</option>
+                  <option value="rules_lite">rules_lite (CPU-only без GPU)</option>
+                  <option value="openai_compat">openai_compat (vLLM / llama.cpp / OpenAI / DeepSeek)</option>
+                  <option value="anthropic">anthropic</option>
+                  <option value="gemini">gemini</option>
+                </select>
+              </label>
+              <label>URL сервера<input name="base_url" type="text" value="http://127.0.0.1:11434" /></label>
+              <label>Имя модели<input name="model" id="llm-model-input" type="text" placeholder="qwen3.5:4b / deepseek / nemotron…" required /></label>
+              <label>Имя env-переменной ключа<input name="api_key_env" type="text" placeholder="Пусто для Ollama или OPENAI_API_KEY" /></label>
+            </div>
+            <button class="btn-primary" type="submit">Сохранить и активировать профиль</button>
+          </form>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-titles">
+              <h2>Авто-Экзамен качества (crm_evals) и Единый Audit Log (SQLite)</h2>
+              <p class="panel-sub">Проверка RBAC, State Hash, 1С-импорта, бэкапов и живой LLM в цифрах</p>
+            </div>
+            <div class="panel-controls no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn-primary" id="eval-offline-btn" type="button">Запустить Offline-экзамен (12 кейсов)</button>
+              <button class="btn-secondary" id="eval-live-btn" type="button">Живой экзамен (Live LLM)</button>
+            </div>
+          </div>
+          <div id="eval-status" class="panel-sub" aria-live="polite" style="margin-bottom:8px;"></div>
+          <div class="table-wrap" id="tbl-eval-runs" style="margin-bottom:14px;"></div>
+          <h3 style="margin:8px 0 6px;font-size:13.5px;">Единый Audit Log (последние 50 событий, 0 секретов)</h3>
+          <div class="table-wrap" id="tbl-admin-audit"></div>
+        </article>
+      </div>
+    </section>
+    <!-- ADMIN_ONLY_END -->
     <!-- LIVE_ONLY_END -->
   </main>
 
@@ -2106,6 +2312,10 @@
         } catch (_) {}
       }
       if (viewName === "product" && MAP_INSTANCE) setTimeout(() => MAP_INSTANCE.invalidateSize(), 60);
+      if (viewName === "marketing" && !IS_SNAPSHOT) loadMarketing();
+      if (viewName === "crm" && !IS_SNAPSHOT) loadInbox1c();
+      if (viewName === "agent" && !IS_SNAPSHOT) loadSkills();
+      if (viewName === "admin" && !IS_SNAPSHOT && getAdminPin()) loadAdminStatus();
     }
 
     document.querySelectorAll(".tab").forEach((t) => {
@@ -2148,38 +2358,78 @@
       a.click();
     }
 
-    async function askAgent(question) {
+    async function loadSkills() {
+      const bar = document.getElementById("crm-skills-bar");
+      const sub = document.getElementById("swarm-role-subtitle");
+      if (!bar || bar.dataset.loaded === "1") return;
+      try {
+        const res = await fetch("/api/skills", { headers: adminHeaders() });
+        const data = await res.json();
+        bar.dataset.loaded = "1";
+        bar.innerHTML = "";
+        if (sub && data.specialists) {
+          sub.textContent = `Роль: ${data.role} · Специалисты: ${data.specialists.map((s) => s.name).join(" · ")} · Критик (Assessor)`;
+        }
+        (data.skills || []).forEach((sk) => {
+          const b = document.createElement("button");
+          b.className = "skill-chip";
+          b.type = "button";
+          b.textContent = "✦ " + sk.title;
+          b.addEventListener("click", () => {
+            const inp = document.getElementById("ask-input");
+            if (inp) inp.value = sk.question;
+            askAgent(sk.question, sk.id);
+          });
+          bar.appendChild(b);
+        });
+      } catch (_) {}
+    }
+
+    async function askAgent(question, skillId = "") {
       const box = document.getElementById("agent-result");
       const btn = document.getElementById("ask-btn");
       const hypToggle = document.getElementById("ask-hypothesis-toggle");
       if (!box || !btn) return;
       btn.disabled = true;
-      box.textContent = "Строю SQL-витрину, проверяю числа и гипотезу…";
+      box.textContent = "Оркестратор подбирает специалиста, собирает улики и проверяет ответ через Критика…";
       try {
-        const res = await fetch("/api/ask", {
+        const res = await fetch("/api/swarm", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question, check_hypothesis: Boolean(hypToggle && hypToggle.checked) }),
+          headers: { "Content-Type": "application/json", ...adminHeaders() },
+          body: JSON.stringify({
+            question,
+            skill_id: skillId,
+            check_hypothesis: Boolean(hypToggle && hypToggle.checked),
+          }),
         });
         const data = await res.json();
-        if (!res.ok) { box.textContent = "Ошибка: " + (data.error || res.status); return; }
+        if (!res.ok && !data.blocked) { box.textContent = "Ошибка: " + (data.error || res.status); return; }
         LAST_MART = data;
         box.innerHTML = "";
 
         const top = document.createElement("div");
-        top.style.display = "flex"; top.style.justifyContent = "space-between"; top.style.alignItems = "center"; top.style.gap = "10px"; top.style.flexWrap = "wrap";
+        top.style.display = "flex"; top.style.justifyContent = "space-between"; top.style.alignItems = "center"; top.style.gap = "8px"; top.style.flexWrap = "wrap";
+        const leftBadges = document.createElement("div");
+        leftBadges.style.display = "flex"; leftBadges.style.gap = "8px"; leftBadges.style.flexWrap = "wrap";
+
+        const sp = document.createElement("span");
+        sp.className = "pill-spec";
+        sp.textContent = "✦ " + (data.specialist_name || data.specialist || "Агент");
+        leftBadges.appendChild(sp);
+
         const badge = document.createElement("span");
-        if (data.fact_check && data.fact_check.verified) {
-          badge.className = "badge-ok";
-          badge.textContent = `Проверено по SQL (${data.source} · чисел сверено: ${data.fact_check.checked_count})`;
-        } else {
-          badge.className = "badge-warn";
-          badge.textContent = `Расхождение с SQL: ${(data.fact_check?.suspicious_numbers || []).join(", ")}`;
+        const cVerdict = (data.critic && data.critic.verdict) || "ok";
+        badge.className = cVerdict === "ok" ? "badge-ok" : "badge-warn";
+        badge.textContent = `Критик: ${cVerdict} · ${data.source || "rules"}`;
+        leftBadges.appendChild(badge);
+        top.appendChild(leftBadges);
+
+        if (data.rows && data.rows.length) {
+          const dl = document.createElement("button");
+          dl.className = "btn-secondary"; dl.type = "button"; dl.textContent = "Скачать таблицу (CSV)";
+          dl.addEventListener("click", downloadMartCsv);
+          top.appendChild(dl);
         }
-        const dl = document.createElement("button");
-        dl.className = "btn-secondary"; dl.type = "button"; dl.textContent = "Скачать витрину (CSV)";
-        dl.addEventListener("click", downloadMartCsv);
-        top.appendChild(badge); top.appendChild(dl);
         box.appendChild(top);
 
         const rep = document.createElement("div");
@@ -2200,19 +2450,348 @@
           box.appendChild(hBox);
         }
 
-        const pre = document.createElement("pre");
-        pre.className = "sql"; pre.textContent = data.sql;
-        box.appendChild(pre);
+        const det = document.createElement("details");
+        det.className = "trace-box";
+        const sum = document.createElement("summary");
+        sum.textContent = `Развернуть ход рассуждений, SQL и улики (${data.latency_ms || 0} мс)`;
+        det.appendChild(sum);
+        if (data.trace && data.trace.length) {
+          const ul = document.createElement("ul");
+          ul.className = "trace-list";
+          data.trace.forEach((line) => { const li = document.createElement("li"); li.textContent = line; ul.appendChild(li); });
+          det.appendChild(ul);
+        }
+        if (data.sql) {
+          const pre = document.createElement("pre");
+          pre.className = "sql"; pre.style.marginTop = "8px"; pre.textContent = data.sql;
+          det.appendChild(pre);
+        }
+        box.appendChild(det);
 
-        const wrap = document.createElement("div");
-        wrap.className = "table-wrap"; wrap.id = "mart-table";
-        box.appendChild(wrap);
-        renderTable("mart-table", data.rows, data.columns);
+        if (data.rows && data.rows.length) {
+          const wrap = document.createElement("div");
+          wrap.className = "table-wrap"; wrap.id = "mart-table";
+          box.appendChild(wrap);
+          renderTable("mart-table", data.rows, data.columns);
+        }
       } catch (err) {
         box.textContent = "Ошибка связи с сервером: " + err.message;
       } finally {
         btn.disabled = false;
       }
+    }
+
+    /* --- Сайт и маркетинг (Метрика + Вебмастер + каталог) --- */
+    async function loadMarketing(q = "") {
+      const kpiBox = document.getElementById("mkt-kpi-grid");
+      const status = document.getElementById("mkt-sync-status");
+      if (!kpiBox) return;
+      try {
+        const res = await fetch("/api/marketing" + (q ? "?q=" + encodeURIComponent(q) : ""));
+        const d = await res.json();
+        const k = d.kpi || {};
+        kpiBox.innerHTML = "";
+        [
+          ["Визиты сайта (30 дн.)", fmtInt(k.visits_30d), `Посетителей: ${fmtInt(k.users_30d)} · просмотров: ${fmtInt(k.pageviews_30d)}`],
+          ["Отказы / длительность", `${k.bounce_rate_pct || 0}%`, `Среднее время: ${Math.round(k.avg_duration_sec || 0)} сек`],
+          ["Цели Метрики (30 дн.)", fmtInt(k.goal_reaches_30d), `Настроенных целей: ${(d.goals || []).length}`],
+          ["Вебмастер / Каталог", `${fmtInt(k.webmaster_impressions)} показов`, `Кликов: ${fmtInt(k.webmaster_clicks)} · каталог: ${fmtInt(k.catalog_items_count)} поз.`],
+        ].forEach(([lbl, val, sub]) => {
+          const card = document.createElement("div");
+          card.className = "kpi";
+          card.innerHTML = `<div class="kpi-label"></div><div class="kpi-val"></div><div class="kpi-sub"></div>`;
+          card.children[0].textContent = lbl; card.children[1].textContent = val; card.children[2].textContent = sub;
+          kpiBox.appendChild(card);
+        });
+        if (status && d.sync_meta) {
+          const ym = d.sync_meta.yandex_metrika?.last_sync_at || "ещё не синхр.";
+          const sc = d.sync_meta.site_catalog?.last_sync_at || "ещё не синхр.";
+          status.textContent = `Последняя синхронизация: Яндекс Метрика (${ym}) · Каталог сайта (${sc}) · 0% ПДн`;
+        }
+        renderTable("tbl-mkt-goals", (d.goals || []).map((g) => [g.goal_name, g.goal_type, g.reaches_30d, g.conversion_rate_30d + "%"]), ["Цель", "Тип", "Достижения (30 дн.)", "Конверсия"]);
+        renderTable("tbl-mkt-queries", (d.webmaster_queries || []).map((r) => [r.query_text, r.impressions, r.clicks, r.avg_position]), ["Поисковый запрос", "Показы", "Клики", "Ср. позиция"]);
+        renderTable("tbl-mkt-catalog", (d.catalog_items || []).map((c) => [c.category_title, c.title, c.body.slice(0, 140), c.url]), ["Раздел", "Позиция", "Описание / характеристики", "URL"]);
+      } catch (err) {
+        if (status) status.textContent = "Ошибка загрузки маркетинга: " + err.message;
+      }
+    }
+
+    const mktSyncBtn = document.getElementById("mkt-sync-btn");
+    if (mktSyncBtn) {
+      mktSyncBtn.addEventListener("click", async () => {
+        const st = document.getElementById("mkt-sync-status");
+        mktSyncBtn.disabled = true;
+        if (st) st.textContent = "Синхронизирую Яндекс Метрику, Вебмастер и каталог сайта…";
+        try {
+          const res = await fetch("/api/marketing/sync", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: "{}" });
+          const d = await res.json();
+          if (!res.ok) { if (st) st.textContent = "Ошибка: " + (d.error || res.status); }
+          else { await loadMarketing(); }
+        } finally { mktSyncBtn.disabled = false; }
+      });
+    }
+    const catForm = document.getElementById("cat-search-form");
+    if (catForm) {
+      catForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        loadMarketing(document.getElementById("cat-search-input").value.trim());
+      });
+    }
+
+    /* --- Импорт 1С (Dry-Run -> Exact-Call Commit -> Rollback) --- */
+    async function loadInbox1c() {
+      const box = document.getElementById("tbl-inbox-files");
+      const st = document.getElementById("inbox-status");
+      if (!box) return;
+      try {
+        const res = await fetch("/api/ingest/inbox");
+        const d = await res.json();
+        const lbl = document.getElementById("inbox-dir-label");
+        if (lbl && d.inbox_dir) lbl.textContent = `Папка: ${d.inbox_dir} · Dry-Run → State Hash → Подтверждение → Автобэкап SQLite`;
+        if (st) st.textContent = d.files && d.files.length ? `Файлов в папке 1С: ${d.files.length}` : "В папке data/inbox_1c/ пока нет CSV/XLSX файлов. Положите выгрузку 1С и нажмите «Обновить папку».";
+        box.innerHTML = "";
+        if (d.files && d.files.length) {
+          const tbl = document.createElement("table");
+          tbl.innerHTML = "<thead><tr><th>Файл</th><th>Размер</th><th>Статус</th><th>Комментарий</th><th>Действие</th></tr></thead><tbody></tbody>";
+          const tb = tbl.querySelector("tbody");
+          d.files.forEach((f) => {
+            const tr = document.createElement("tr");
+            tr.innerHTML = `<td></td><td></td><td></td><td></td><td><button class="btn-secondary" type="button">Проверить (Dry-Run)</button></td>`;
+            tr.children[0].textContent = f.file_name;
+            tr.children[1].textContent = Math.max(1, Math.round(f.size_bytes / 1024)) + " КБ";
+            tr.children[2].textContent = f.status;
+            tr.children[3].textContent = f.note;
+            tr.querySelector("button").addEventListener("click", () => dryRun1c(f.file_name));
+            tb.appendChild(tr);
+          });
+          box.appendChild(tbl);
+        }
+        renderTable("tbl-inbox-batches", (d.batches || []).map((b) => [b.created_at, b.file_name, "+" + b.inserted_rows, b.skipped_dups, b.backup_name]), ["Дата", "Файл", "Добавлено", "Дублей пропущено", "Автобэкап"]);
+      } catch (err) {
+        if (st) st.textContent = "Ошибка чтения inbox_1c: " + err.message;
+      }
+    }
+
+    async function dryRun1c(fileName) {
+      const prevBox = document.getElementById("inbox-preview-box");
+      if (!prevBox) return;
+      prevBox.style.display = "block";
+      prevBox.textContent = `Проверяю файл ${fileName} (Dry-Run + State Hash)…`;
+      const res = await fetch("/api/ingest/dry-run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file_name: fileName }) });
+      const d = await res.json();
+      if (!res.ok) { prevBox.textContent = "Ошибка Dry-Run: " + (d.error || res.status); return; }
+      const p = d.preview;
+      prevBox.innerHTML = "";
+      const card = document.createElement("div");
+      card.className = "hypo-agent-box";
+      card.innerHTML = `<strong>Предпросмотр (Dry-Run) · ${p.file_name}</strong><div style="margin-top:6px;"></div><div class="panel-sub" style="margin-top:4px;"></div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn-primary" type="button" id="commit-1c-btn">Подтвердить и загрузить (+${p.new_orders_count})</button></div>`;
+      card.children[1].textContent = `Новых заказов: ${p.new_orders_count} (на ${fmtRub(p.new_revenue_rub)}) · Дублей пропущено: ${p.skipped_dups} · Защищено ручных карточек: ${p.protected_conflicts_count} · Ошибок строк: ${p.validation_errors_count}`;
+      card.children[2].textContent = `Кодировка: ${p.encoding} · State Hash: ${d.state_hash.slice(0, 16)}… · Approval ID: ${d.approval_id}`;
+      card.querySelector("#commit-1c-btn").addEventListener("click", async () => {
+        const cr = await fetch("/api/ingest/commit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approval_id: d.approval_id }) });
+        const cd = await cr.json();
+        prevBox.textContent = cr.ok ? cd.message : "Отклонено: " + (cd.error || cr.status);
+        await loadInbox1c();
+        if (cr.ok) await reloadOverview();
+      });
+      prevBox.appendChild(card);
+    }
+
+    const inboxRefBtn = document.getElementById("inbox-refresh-btn");
+    if (inboxRefBtn) inboxRefBtn.addEventListener("click", loadInbox1c);
+    const inboxRbBtn = document.getElementById("inbox-rollback-btn");
+    if (inboxRbBtn) {
+      inboxRbBtn.addEventListener("click", async () => {
+        const st = document.getElementById("inbox-status");
+        const res = await fetch("/api/ingest/rollback", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const d = await res.json();
+        if (st) st.textContent = res.ok ? d.message : "Ошибка отката: " + (d.error || res.status);
+        await loadInbox1c();
+        if (res.ok) await reloadOverview();
+      });
+    }
+
+    /* --- Admin Control Plane --- */
+    function getAdminPin() { return sessionStorage.getItem("ko_admin_pin") || ""; }
+    function adminHeaders() { const p = getAdminPin(); return p ? { "X-Admin-Pin": p } : {}; }
+
+    async function loadAdminStatus() {
+      const ws = document.getElementById("admin-workspace");
+      const st = document.getElementById("admin-auth-status");
+      if (!ws) return;
+      const res = await fetch("/api/admin/status", { headers: adminHeaders() });
+      const d = await res.json();
+      if (!res.ok) {
+        ws.style.display = "none";
+        if (st) st.textContent = "Доступ закрыт: " + (d.error || res.status);
+        return;
+      }
+      ws.style.display = "block";
+      if (st) st.textContent = `Вход выполнен (Admin Control Plane · ${d.health.company_id} v${d.health.app_version}).`;
+      const hg = document.getElementById("admin-health-grid");
+      if (hg) {
+        hg.innerHTML = "";
+        const h = d.health || {};
+        [
+          ["База SQLite (WAL)", `${h.db_size_mb} МБ`, `Заказов: ${fmtInt(h.orders_count)}`],
+          ["Активный LLM", h.active_llm_model || "—", `Провайдер: ${h.active_llm_provider}`],
+          ["Устройств в реестре", String((d.devices || []).length), `Активных: ${(d.devices || []).filter((x) => x.status === "active").length}`],
+          ["Последний Eval", h.last_eval ? `${h.last_eval.pass_rate}%` : "Не запускался", h.last_eval ? `${h.last_eval.mode} · ${h.last_eval.ts}` : "Нажмите «Запустить экзамен»"],
+        ].forEach(([l, v, s]) => {
+          const c = document.createElement("div"); c.className = "kpi";
+          c.innerHTML = `<div class="kpi-label"></div><div class="kpi-val"></div><div class="kpi-sub"></div>`;
+          c.children[0].textContent = l; c.children[1].textContent = v; c.children[2].textContent = s;
+          hg.appendChild(c);
+        });
+      }
+      renderAdminDevices(d.devices || []);
+      renderLlmProfiles(d.llm_profiles || []);
+      renderTable("tbl-eval-runs", (d.eval_runs || []).map((r) => [r.ts, r.mode, r.profile_name, r.model, `${r.passed}/${r.total} (${r.pass_rate}%)`, `${r.p50_ms} / ${r.p95_ms} мс`]), ["Время", "Режим", "Профиль", "Модель", "Итог", "p50 / p95"]);
+      const ar = await fetch("/api/admin/audit?limit=50", { headers: adminHeaders() });
+      if (ar.ok) {
+        const ad = await ar.json();
+        renderTable("tbl-admin-audit", (ad.items || []).map((a) => [a.ts, a.actor_role, a.specialist || "—", a.action, a.status, a.evidence_summary]), ["Время", "Роль", "Спец.", "Действие", "Статус", "Улики / Сводка"]);
+      }
+    }
+
+    function renderAdminDevices(devices) {
+      const box = document.getElementById("tbl-admin-devices");
+      if (!box) return;
+      box.innerHTML = "";
+      if (!devices.length) { box.textContent = "Устройств пока нет. Зарегистрируйте офисный ПК выше."; return; }
+      const tbl = document.createElement("table");
+      tbl.innerHTML = "<thead><tr><th>ID</th><th>Устройство</th><th>Роль</th><th>Статус</th><th>Токен SHA-256</th><th>Последний Heartbeat</th><th>Управление</th></tr></thead><tbody></tbody>";
+      const tb = tbl.querySelector("tbody");
+      devices.forEach((dev) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td></td><td></td><td></td><td></td><td></td><td></td><td style="display:flex;gap:6px;flex-wrap:wrap;"></td>`;
+        tr.children[0].textContent = dev.device_id;
+        tr.children[1].textContent = dev.name;
+        tr.children[2].textContent = dev.role;
+        tr.children[3].textContent = dev.status;
+        tr.children[4].textContent = dev.token_sha256_prefix + "…";
+        tr.children[5].textContent = dev.last_heartbeat_at || "ещё не было";
+        const cell = tr.children[6];
+        [["active", "Активен"], ["paused", "Пауза"], ["revoked", "Отозвать"]].forEach(([stVal, label]) => {
+          const b = document.createElement("button");
+          b.className = "btn-secondary"; b.type = "button"; b.style.padding = "4px 8px"; b.style.fontSize = "12px";
+          b.textContent = label; b.disabled = dev.status === stVal;
+          b.addEventListener("click", async () => {
+            await fetch("/api/admin/devices/status", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ device_id: dev.device_id, status: stVal }) });
+            loadAdminStatus();
+          });
+          cell.appendChild(b);
+        });
+        tb.appendChild(tr);
+      });
+      box.appendChild(tbl);
+    }
+
+    function renderLlmProfiles(profiles) {
+      const box = document.getElementById("tbl-llm-profiles");
+      if (!box) return;
+      box.innerHTML = "";
+      const tbl = document.createElement("table");
+      tbl.innerHTML = "<thead><tr><th>Профиль</th><th>Провайдер</th><th>Модель</th><th>URL</th><th>Ключ (.env)</th><th>Действие</th></tr></thead><tbody></tbody>";
+      const tb = tbl.querySelector("tbody");
+      profiles.forEach((p) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td></td><td></td><td></td><td></td><td></td><td></td>`;
+        tr.children[0].textContent = p.name + (p.is_active ? " ✓" : "");
+        tr.children[1].textContent = p.provider;
+        tr.children[2].textContent = p.model;
+        tr.children[3].textContent = p.base_url || "—";
+        tr.children[4].textContent = p.api_key_env ? `${p.api_key_env} (${p.has_api_key ? "OK" : "нет в .env"})` : "не нужен";
+        const b = document.createElement("button");
+        b.className = p.is_active ? "btn-secondary" : "btn-primary"; b.type = "button"; b.style.padding = "4px 10px"; b.style.fontSize = "12px";
+        b.textContent = p.is_active ? "Активен" : "Выбрать"; b.disabled = p.is_active;
+        b.addEventListener("click", async () => {
+          await fetch("/api/admin/llm/profiles", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ activate_id: p.id }) });
+          await loadAdminStatus();
+          await reloadOverview();
+        });
+        tr.children[5].appendChild(b);
+        tb.appendChild(tr);
+      });
+      box.appendChild(tbl);
+    }
+
+    const adminAuthForm = document.getElementById("admin-auth-form");
+    if (adminAuthForm) {
+      adminAuthForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        sessionStorage.setItem("ko_admin_pin", document.getElementById("admin-pin-input").value.trim());
+        await loadAdminStatus();
+      });
+      document.getElementById("admin-logout-btn").addEventListener("click", () => {
+        sessionStorage.removeItem("ko_admin_pin");
+        document.getElementById("admin-workspace").style.display = "none";
+        document.getElementById("admin-auth-status").textContent = "Вы вышли из Control Plane.";
+      });
+      document.getElementById("admin-refresh-btn").addEventListener("click", loadAdminStatus);
+      document.getElementById("device-reg-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const res = await fetch("/api/admin/devices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...adminHeaders() },
+          body: JSON.stringify({ name: document.getElementById("device-name-input").value.trim(), role: document.getElementById("device-role-select").value }),
+        });
+        const d = await res.json();
+        const box = document.getElementById("device-token-once");
+        if (res.ok && box) {
+          box.innerHTML = `<div class="token-once"><strong>Сохраните токен устройства сейчас (показывается 1 раз):</strong><br/>Device ID: ${d.device_id}<br/>Token: ${d.token_once}</div>`;
+          document.getElementById("device-name-input").value = "";
+          loadAdminStatus();
+        }
+      });
+      document.getElementById("ollama-tags-btn").addEventListener("click", async () => {
+        const st = document.getElementById("llm-status");
+        const box = document.getElementById("ollama-tags-box");
+        st.textContent = "Запрашиваю установленные модели из Ollama (/api/tags)…";
+        const res = await fetch("/api/admin/llm/ollama-models", { headers: adminHeaders() });
+        const d = await res.json();
+        box.innerHTML = "";
+        if (!d.ok) { st.textContent = "Ollama недоступна: " + d.error; return; }
+        st.textContent = `Найдено локальных моделей в Ollama: ${(d.models || []).length}. Нажмите на модель, чтобы подставить её в форму:`;
+        (d.models || []).forEach((m) => {
+          const b = document.createElement("button");
+          b.className = "chip"; b.type = "button"; b.textContent = `${m.name} (${m.size_gb} ГБ)`;
+          b.addEventListener("click", () => { document.getElementById("llm-model-input").value = m.name; });
+          box.appendChild(b);
+        });
+      });
+      document.getElementById("llm-test-btn").addEventListener("click", async () => {
+        const st = document.getElementById("llm-status");
+        st.textContent = "Проверяю связь с активным LLM-профилем…";
+        const res = await fetch("/api/admin/llm/test", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: "{}" });
+        const d = await res.json();
+        st.textContent = d.ok ? `OK (${d.provider} / ${d.model} · ${d.latency_ms} мс): ${d.reply}` : `Ошибка: ${d.error}`;
+      });
+      document.getElementById("llm-profile-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = Object.fromEntries(new FormData(e.target).entries());
+        payload.activate = true;
+        const res = await fetch("/api/admin/llm/profiles", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify(payload) });
+        const d = await res.json();
+        document.getElementById("llm-status").textContent = res.ok ? `Профиль «${d.active.name}» активирован.` : `Ошибка: ${d.error}`;
+        if (res.ok) { loadAdminStatus(); reloadOverview(); }
+      });
+      document.getElementById("eval-offline-btn").addEventListener("click", async () => {
+        const st = document.getElementById("eval-status");
+        st.textContent = "Запускаю 12 детерминированных проверок…";
+        const res = await fetch("/api/admin/evals", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ mode: "offline" }) });
+        const d = await res.json();
+        st.textContent = `Offline Evals: ${d.passed}/${d.total} (${d.pass_rate}%) | p50=${d.p50_ms}мс | p95=${d.p95_ms}мс`;
+        loadAdminStatus();
+      });
+      document.getElementById("eval-live-btn").addEventListener("click", async () => {
+        const st = document.getElementById("eval-status");
+        st.textContent = "Запускаю живой экзамен на активной модели (до 30 сек)…";
+        const res = await fetch("/api/admin/evals", { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ mode: "live" }) });
+        const d = await res.json();
+        st.textContent = `Live Evals (${d.model}): ${d.passed}/${d.total} (${d.pass_rate}%) | p95=${d.p95_ms}мс`;
+        loadAdminStatus();
+      });
     }
 
     const askForm = document.getElementById("ask-form");

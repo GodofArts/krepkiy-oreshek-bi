@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .env
+company_profile.local.json
 
 # СТРОГО ЗАПРЕЩЕНО коммитить реальные данные клиентов и отчёты!
 data/

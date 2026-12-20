@@ -439,24 +439,54 @@ def _run_hypothesis_step(
         return _fallback_hypothesis(question, db_path)
 
 
+def _call_llm_or_ollama(
+    messages: list[dict[str, str]],
+    *,
+    json_mode: bool,
+    num_predict: int,
+    profile: Any | None = None,
+) -> str:
+    if profile is None:
+        return _call_ollama(messages, json_mode=json_mode, num_predict=num_predict)
+    import llm_adapter
+
+    prov = getattr(profile, "provider", "")
+    if prov == "rules_lite":
+        raise urllib.error.URLError("rules_lite")
+    if (
+        prov == "ollama"
+        and getattr(profile, "model", "") == OLLAMA_MODEL
+        and (getattr(profile, "base_url", "").rstrip("/") in ("", "http://127.0.0.1:11434"))
+    ):
+        return _call_ollama(messages, json_mode=json_mode, num_predict=num_predict)
+    schema = {"type": "object"} if json_mode and prov == "ollama" else None
+    try:
+        resp = llm_adapter.chat_completion(profile, messages, json_schema=schema, temperature=0.0)
+        return resp.content
+    except llm_adapter.LLMError as err:
+        raise urllib.error.URLError(str(err)) from err
+
+
 def ask_sql_agent(
     question: str,
     db_path: Path = DEFAULT_DB_PATH,
     *,
     check_hypothesis: bool = False,
+    profile: Any | None = None,
 ) -> dict[str, Any]:
-    source = "ollama"
+    source = getattr(profile, "provider", "ollama") if profile is not None else "ollama"
     title = "Витрина по запросу"
     sql = ""
 
     try:
-        raw_plan = _call_ollama(
+        raw_plan = _call_llm_or_ollama(
             [
                 {"role": "system", "content": SCHEMA_PROMPT},
                 {"role": "user", "content": question},
             ],
             json_mode=True,
             num_predict=220,
+            profile=profile,
         )
         plan = json.loads(raw_plan)
         title = str(plan.get("title", title)).strip() or title
@@ -465,7 +495,7 @@ def ask_sql_agent(
             safe_sql, cols, rows = run_readonly_sql(db_path, sql)
         except (sqlite3.Error, ValueError) as first_err:
             # 1 попытка самоисправления SQL по тексту ошибки SQLite
-            fix_raw = _call_ollama(
+            fix_raw = _call_llm_or_ollama(
                 [
                     {"role": "system", "content": SCHEMA_PROMPT},
                     {"role": "user", "content": question},
@@ -474,6 +504,7 @@ def ask_sql_agent(
                 ],
                 json_mode=True,
                 num_predict=220,
+                profile=profile,
             )
             fix_plan = json.loads(fix_raw)
             title = str(fix_plan.get("title", title)).strip() or title
@@ -487,15 +518,16 @@ def ask_sql_agent(
     preview_rows = rows[:20]
     table_text = json.dumps({"columns": cols, "rows": preview_rows, "total_rows": len(rows)}, ensure_ascii=False)
 
-    if source == "ollama" and rows:
+    if source != "rules" and rows:
         try:
-            reply = _call_ollama(
+            reply = _call_llm_or_ollama(
                 [
                     {"role": "system", "content": SUMMARY_PROMPT},
                     {"role": "user", "content": f"Вопрос: {question}\nРезультат SQL:\n{table_text}"},
                 ],
                 json_mode=False,
                 num_predict=280,
+                profile=profile,
             )
         except (urllib.error.URLError, TimeoutError):
             reply = f"Витрина «{title}» построена: получено строк — {len(rows)}."
@@ -507,7 +539,7 @@ def ask_sql_agent(
     fact_check = verify_reply_numbers(reply, rows, question=question)
     want_hypothesis = check_hypothesis or any(w in question.lower() for w in HYPOTHESIS_TRIGGER_WORDS)
     hypothesis = (
-        _run_hypothesis_step(question, table_text, db_path, use_ollama=(source == "ollama"))
+        _run_hypothesis_step(question, table_text, db_path, use_ollama=(source == "ollama" and profile is None))
         if want_hypothesis and rows
         else None
     )

@@ -1,4 +1,4 @@
-"""Локальный BI-дашборд и Qwen SQL-агент (витрины по запросу + детектор вранья)."""
+"""Автономная локальная ИИ-CRM и BI-дашборд «Крепкий Орешек» (Шаг 6.4: 1С, Метрика/Вебмастер, ИИ-рой, RBAC, Control Plane)."""
 
 from __future__ import annotations
 
@@ -20,9 +20,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import catalog_sync
+import control_plane
+import crm_evals
+import crm_storage
+import crm_swarm
 import etl
+import ingest_1c
 import insights
+import llm_adapter
 import sql_agent
+import web_analytics
 
 WRITE_LOCK = threading.Lock()
 ASK_LOCK = threading.Lock()
@@ -36,14 +44,16 @@ HTML_FILE = PROJECT_DIR / "dashboard.html"
 COORDS_FILE = PROJECT_DIR / "cherepovets_coords.json"
 DB_PATH = DEFAULT_DB_PATH
 
-# Настройки гостевого режима (--share-readonly): 0% ПДн, без CRM, с HTTP Basic Auth
+# Настройки гостевого режима (--share-readonly): 0% ПДн, без CRM и админки, с HTTP Basic Auth
 SHARE_READONLY = False
 SHARE_USER = "demo"
 SHARE_PIN = ""
+ADMIN_PIN = ""
 AUTH_FAIL_WINDOW_SEC = 300.0
 AUTH_FAIL_LIMIT = 10
 AUTH_FAILS: dict[str, list[float]] = {}
 CRM_ONLY_RE = re.compile(r"<!--\s*CRM_ONLY_START\s*-->.*?<!--\s*CRM_ONLY_END\s*-->", re.DOTALL)
+ADMIN_ONLY_RE = re.compile(r"<!--\s*ADMIN_ONLY_START\s*-->.*?<!--\s*ADMIN_ONLY_END\s*-->", re.DOTALL)
 
 
 def load_street_coords() -> dict[str, list[float]]:
@@ -66,8 +76,26 @@ def _fetch_view(db_path: Path, view_name: str) -> list[dict[str, Any]]:
         conn.close()
 
 
-def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dict[str, Any]:
-    """Добавляет новый заказ через форму CRM в единую SQLite БД (не трогая исходные Excel)."""
+def _inbox_dir(db_path: Path = DB_PATH) -> Path:
+    prof = crm_storage.load_company_profile()
+    if db_path != DEFAULT_DB_PATH:
+        return db_path.parent / "inbox_1c"
+    return crm_storage.resolve_profile_path(prof, "inbox_1c_dir", "data/inbox_1c")
+
+
+def _site_repo_dir() -> Path:
+    prof = crm_storage.load_company_profile()
+    return crm_storage.resolve_profile_path(prof, "site_repo_dir", "../krepky-new")
+
+
+def _skills_dir() -> Path:
+    prof = crm_storage.load_company_profile()
+    return crm_storage.resolve_profile_path(prof, "skills_dir", "skills_crm")
+
+
+def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH, *, actor_role: str = "manager") -> dict[str, Any]:
+    """Добавляет новый заказ через форму CRM в единую SQLite БД и защищает ручные поля от затирания 1С."""
+    crm_storage.ensure_crm_schema(db_path)
     fio_raw = etl.clean_str(payload.get("fio", ""))
     phone_raw = etl.clean_str(payload.get("phone", ""))
     contract_raw = etl.clean_str(payload.get("contract", ""))
@@ -124,7 +152,7 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dic
         client_key = f"manual:{source_year}:{contract_norm}"
 
     with WRITE_LOCK:
-        conn = sqlite3.connect(db_path)
+        conn = crm_storage.open_db(db_path, readonly=False)
         try:
             with conn:
                 cur = conn.cursor()
@@ -142,7 +170,13 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dic
                 ).fetchone()
 
                 if existing_client:
-                    cid, fy, ly, oc, ic, spent, old_type = existing_client
+                    cid = int(existing_client["client_id"])
+                    fy = int(existing_client["first_year"])
+                    ly = int(existing_client["last_year"])
+                    oc = int(existing_client["orders_count"])
+                    ic = int(existing_client["items_count"])
+                    spent = float(existing_client["total_spent"])
+                    old_type = str(existing_client["client_type"])
                     new_oc = oc + 1
                     new_ic = ic + 1
                     new_spent = round(spent + amount_rub, 2)
@@ -156,7 +190,7 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dic
                         """,
                         (min(fy, source_year), max(ly, source_year), new_oc, new_ic, new_spent, round(new_spent / new_oc, 2), new_type, cid),
                     )
-                    client_id = int(cid)
+                    client_id = cid
                 else:
                     cur.execute(
                         """
@@ -219,6 +253,19 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dic
         finally:
             conn.close()
 
+    # Защищаем вручную внесённые менеджером поля клиента от затирания при будущих импортах 1С
+    locked = [f for f, v in (("fio_raw", fio_raw), ("phone_raw", phone_raw), ("address_raw", address_raw)) if v]
+    crm_storage.lock_manual_fields(db_path, client_key, locked, locked_by=actor_role)
+    crm_storage.log_audit(
+        db_path,
+        actor_role=actor_role,
+        specialist="crm_manager",
+        action="manual_order_create",
+        target=order_key,
+        status="ok",
+        evidence_summary=f"{client_type} · {door_series} · сумма {amount_rub} ₽",
+    )
+
     return {
         "ok": True,
         "order_key": order_key,
@@ -227,6 +274,7 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH) -> dic
         "district": district,
         "door_series": door_series,
         "prepay_share_pct": prepay_share,
+        "locked_fields": locked,
     }
 
 
@@ -316,8 +364,17 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     total_prepay = round(sum(float(r["total_prepay"] or 0) for r in prepay), 2)
     rev_with_prepay = round(sum(float(r["revenue_with_prepay"] or 0) for r in prepay), 2)
 
+    try:
+        active_llm = llm_adapter.get_active_profile(db_path)
+        model_label = f"{active_llm.model} ({active_llm.provider})"
+    except Exception:
+        model_label = sql_agent.OLLAMA_MODEL
+
+    prof = crm_storage.load_company_profile()
     payload: dict[str, Any] = {
-        "model": sql_agent.OLLAMA_MODEL,
+        "company_name": str(prof.get("company_name", "Крепкий Орешек")),
+        "app_version": str(prof.get("app_version", "4.0.0-step64")),
+        "model": model_label,
         "kpi": {
             "total_revenue": total_revenue,
             "total_orders": total_orders,
@@ -349,16 +406,20 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     return payload
 
 
-def _generate_share_pin() -> str:
-    """Генерирует криптостойкий одноразовый пароль для гостевого доступа (никогда не хардкодится)."""
+def _generate_pin(prefix: str = "oreshek") -> str:
     digits = "".join(str(secrets.randbelow(10)) for _ in range(6))
-    return f"oreshek-{digits}"
+    return f"{prefix}-{digits}"
+
+
+def _generate_share_pin() -> str:
+    return _generate_pin("oreshek")
 
 
 def _render_dashboard_html(*, share_readonly: bool = False) -> bytes:
     html = HTML_FILE.read_text(encoding="utf-8")
     if share_readonly:
         html = CRM_ONLY_RE.sub("", html)
+        html = ADMIN_ONLY_RE.sub("", html)
         html = html.replace(
             'id="snapshot-badge" style="display:none;">Автономный снимок · 0% ПДн</span>',
             'id="snapshot-badge" style="display:inline-block;">Гостевой доступ Read-Only · 0% ПДн</span>',
@@ -368,10 +429,26 @@ def _render_dashboard_html(*, share_readonly: bool = False) -> bytes:
 
 
 def _sanitize_overview_for_share(payload: dict[str, Any]) -> dict[str, Any]:
-    """Удаляет любые детализированные таблицы аудита строк из ответа в гостевом режиме."""
     safe = dict(payload)
     safe["dups_audit"] = []
     return safe
+
+
+def _startup_background_sync(db_path: Path) -> None:
+    """Лёгкий фоновый pull каталога сайта и Яндекс Метрики/Вебмастера при старте (не блокирует запуск UI)."""
+    try:
+        site_dir = _site_repo_dir()
+        if site_dir.is_dir():
+            catalog_sync.sync_site_catalog(site_dir, db_path=db_path)
+    except Exception:
+        pass
+    try:
+        if crm_storage.get_secret("YANDEX_METRIKA_TOKEN"):
+            prof = crm_storage.load_company_profile()
+            days = int((prof.get("marketing") or {}).get("yandex_metrika_days", 30))
+            web_analytics.sync_yandex_analytics(db_path=db_path, days=days)
+    except Exception:
+        pass
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -390,6 +467,34 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_header("X-Robots-Tag", "noindex, nofollow")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
+
+    def _is_valid_admin(self) -> bool:
+        if SHARE_READONLY or not ADMIN_PIN:
+            return False
+        pin_in = (self.headers.get("X-Admin-Pin") or "").strip()
+        return bool(pin_in) and hmac.compare_digest(pin_in, ADMIN_PIN)
+
+    def _effective_role(self) -> str:
+        if SHARE_READONLY:
+            return "guest"
+        if self._is_valid_admin():
+            return "admin"
+        return "manager"
+
+    def _require_manager(self) -> bool:
+        if SHARE_READONLY:
+            self.send_json({"error": "Доступ отключён в гостевом режиме Read-Only (0% ПДн)."}, status=403)
+            return False
+        return True
+
+    def _require_admin(self) -> bool:
+        if SHARE_READONLY:
+            self.send_json({"error": "Админ-панель отключена в гостевом режиме Read-Only."}, status=403)
+            return False
+        if not self._is_valid_admin():
+            self.send_json({"error": "Требуется действительный Admin PIN (заголовок X-Admin-Pin)."}, status=401)
+            return False
+        return True
 
     def _check_share_auth(self) -> bool:
         """Проверяет HTTP Basic Auth и защиту от перебора в режиме --share-readonly."""
@@ -413,9 +518,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 decoded = base64.b64decode(b64_part).decode("utf-8")
                 if ":" in decoded:
                     user_in, pin_in = decoded.split(":", 1)
-                    user_ok = hmac.compare_digest(user_in, SHARE_USER)
-                    pin_ok = hmac.compare_digest(pin_in, SHARE_PIN)
-                    ok = user_ok and pin_ok
+                    ok = hmac.compare_digest(user_in, SHARE_USER) and hmac.compare_digest(pin_in, SHARE_PIN)
             except Exception:
                 ok = False
 
@@ -438,6 +541,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         return False
 
+    def _read_json_body(self) -> dict[str, Any] | None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8") if length > 0 else ""
+            data = json.loads(raw) if raw else {}
+            if not isinstance(data, dict):
+                self.send_json({"error": "Ожидался JSON-объект"}, status=400)
+                return None
+            return data
+        except (ValueError, json.JSONDecodeError):
+            self.send_json({"error": "Некорректный JSON"}, status=400)
+            return None
+
     def send_json(self, payload: dict[str, Any], status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -451,6 +567,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._check_share_auth():
             return
         parsed = urllib.parse.urlparse(self.path)
+        params = urllib.parse.parse_qs(parsed.query)
         try:
             if parsed.path in ("/", "/index.html", "/dashboard.html"):
                 html = _render_dashboard_html(share_readonly=SHARE_READONLY)
@@ -461,12 +578,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(html)
                 return
+
             if parsed.path == "/api/overview":
                 ov = get_overview_payload(DB_PATH)
                 if SHARE_READONLY:
                     ov = _sanitize_overview_for_share(ov)
                 self.send_json(ov)
                 return
+
             if parsed.path == "/api/snapshot":
                 import snapshot_export
 
@@ -480,51 +599,319 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(snap_html)
                 return
+
+            if parsed.path == "/api/marketing":
+                q = (params.get("q") or [""])[0]
+                summary = web_analytics.get_marketing_summary(DB_PATH)
+                summary["catalog_items"] = catalog_sync.search_catalog(DB_PATH, q, limit=12)
+                summary["catalog_query"] = q
+                self.send_json(summary)
+                return
+
+            if parsed.path == "/api/skills":
+                role = self._effective_role()
+                self.send_json(
+                    {
+                        "role": role,
+                        "specialists": [crm_swarm.SPECIALISTS[s] for s in crm_swarm.allowed_specialists_for_role(role)],
+                        "skills": crm_swarm.load_crm_skills(_skills_dir(), role=role),
+                    }
+                )
+                return
+
             if parsed.path == "/api/search":
-                if SHARE_READONLY:
-                    self.send_json({"error": "Поиск по CRM отключён в гостевом режиме (0% ПДн)."}, status=403)
+                if not self._require_manager():
                     return
-                params = urllib.parse.parse_qs(parsed.query)
                 q = (params.get("q") or [""])[0]
                 results = search_clients(q, db_path=DB_PATH)
                 self.send_json({"query": q, "count": len(results), "results": results})
                 return
+
+            if parsed.path == "/api/ingest/inbox":
+                if not self._require_manager():
+                    return
+                inbox = _inbox_dir(DB_PATH)
+                self.send_json(
+                    {
+                        "inbox_dir": str(inbox),
+                        "files": ingest_1c.scan_inbox(inbox, DB_PATH),
+                        "batches": ingest_1c.list_ingest_batches(DB_PATH, limit=10),
+                    }
+                )
+                return
+
+            if parsed.path == "/api/admin/status":
+                if not self._require_admin():
+                    return
+                prof = crm_storage.load_company_profile()
+                self.send_json(
+                    {
+                        "ok": True,
+                        "profile": prof,
+                        "health": control_plane.collect_local_health(DB_PATH, prof),
+                        "devices": control_plane.list_devices(DB_PATH),
+                        "llm_profiles": [p.to_public_dict() for p in llm_adapter.list_profiles(DB_PATH)],
+                        "eval_runs": crm_evals.list_eval_runs(DB_PATH, limit=10),
+                    }
+                )
+                return
+
+            if parsed.path == "/api/admin/devices":
+                if not self._require_admin():
+                    return
+                self.send_json({"ok": True, "devices": control_plane.list_devices(DB_PATH)})
+                return
+
+            if parsed.path == "/api/admin/llm/profiles":
+                if not self._require_admin():
+                    return
+                self.send_json({"ok": True, "profiles": [p.to_public_dict() for p in llm_adapter.list_profiles(DB_PATH)]})
+                return
+
+            if parsed.path == "/api/admin/llm/ollama-models":
+                if not self._require_admin():
+                    return
+                base_url = (params.get("base_url") or ["http://127.0.0.1:11434"])[0]
+                self.send_json(llm_adapter.list_ollama_models(base_url))
+                return
+
+            if parsed.path == "/api/admin/audit":
+                if not self._require_admin():
+                    return
+                lim = int((params.get("limit") or ["60"])[0])
+                self.send_json({"ok": True, "items": crm_storage.list_audit_log(DB_PATH, limit=lim)})
+                return
+
             self.send_json({"error": "Маршрут не найден"}, status=404)
         except Exception as err:
             self.send_json({"error": f"Внутренняя ошибка сервера: {err}"}, status=500)
 
     def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+
+        # Heartbeat устройств авторизуется собственным SHA-256 токеном (независимо от Basic/Admin PIN)
+        if parsed.path == "/api/control/heartbeat":
+            if SHARE_READONLY:
+                self.send_json({"error": "Control Plane отключён в гостевом режиме."}, status=403)
+                return
+            data = self._read_json_body()
+            if data is None:
+                return
+            dev_id = (self.headers.get("X-Device-Id") or str(data.get("device_id", ""))).strip()
+            auth = (self.headers.get("Authorization") or "").strip()
+            raw_tok = auth[7:].strip() if auth.lower().startswith("bearer ") else str(data.get("token", "")).strip()
+            health = data.get("health") if isinstance(data.get("health"), dict) else {}
+            status_code, body = control_plane.verify_and_record_heartbeat(
+                DB_PATH, device_id=dev_id, raw_token=raw_tok, health=health
+            )
+            self.send_json(body, status=status_code)
+            return
+
         if not self._check_share_auth():
             return
-        if self.path not in ("/api/ask", "/api/orders"):
-            self.send_json({"error": "Маршрут не найден"}, status=404)
+
+        data = self._read_json_body()
+        if data is None:
             return
-        if self.path == "/api/orders" and SHARE_READONLY:
-            self.send_json({"error": "Запись в базу отключена в гостевом режиме Read-Only."}, status=403)
-            return
+
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length).decode("utf-8")
-            data = json.loads(raw) if raw else {}
-        except (ValueError, json.JSONDecodeError):
-            self.send_json({"error": "Некорректный JSON"}, status=400)
-            return
-        try:
-            if self.path == "/api/orders":
+            # --- 1. Создание заказа CRM ---
+            if parsed.path == "/api/orders":
+                if not self._require_manager():
+                    return
                 try:
-                    created = create_manual_order(data, db_path=DB_PATH)
+                    created = create_manual_order(data, db_path=DB_PATH, actor_role=self._effective_role())
                     self.send_json(created, status=201)
                 except ValueError as err:
                     self.send_json({"error": str(err)}, status=400)
                 return
-            question = str(data.get("question", "")).strip()
-            if not question:
-                self.send_json({"error": "Введите вопрос для построения витрины"}, status=400)
+
+            # --- 2. Старый SQL-Агент (обратная совместимость) ---
+            if parsed.path == "/api/ask":
+                question = str(data.get("question", "")).strip()
+                if not question:
+                    self.send_json({"error": "Введите вопрос для построения витрины"}, status=400)
+                    return
+                check_hypothesis = bool(data.get("check_hypothesis", False))
+                with ASK_LOCK:
+                    active_prof = llm_adapter.get_active_profile(DB_PATH)
+                    result = sql_agent.ask_sql_agent(
+                        question, db_path=DB_PATH, check_hypothesis=check_hypothesis, profile=active_prof
+                    )
+                self.send_json(result)
                 return
-            check_hypothesis = bool(data.get("check_hypothesis", False))
-            with ASK_LOCK:
-                result = sql_agent.ask_sql_agent(question, db_path=DB_PATH, check_hypothesis=check_hypothesis)
-            self.send_json(result)
+
+            # --- 3. Новый Оркестратор ИИ-роя CRM (Tool-Level RBAC + Критик) ---
+            if parsed.path == "/api/swarm":
+                question = str(data.get("question", "")).strip()
+                skill_id = str(data.get("skill_id", "")).strip()
+                check_hypothesis = bool(data.get("check_hypothesis", False))
+                role = self._effective_role()
+                try:
+                    with ASK_LOCK:
+                        res = crm_swarm.ask_crm_swarm(
+                            question,
+                            db_path=DB_PATH,
+                            role=role,
+                            skill_id=skill_id,
+                            check_hypothesis=check_hypothesis,
+                            inbox_dir=_inbox_dir(DB_PATH),
+                            skills_dir=_skills_dir(),
+                        )
+                    self.send_json(res, status=200 if res.get("ok", True) else 403)
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+
+            # --- 4. Синхронизация Метрики, Вебмастера и каталога сайта ---
+            if parsed.path == "/api/marketing/sync":
+                if not self._require_manager():
+                    return
+                cat_res = catalog_sync.sync_site_catalog(_site_repo_dir(), db_path=DB_PATH)
+                prof = crm_storage.load_company_profile()
+                days = int((prof.get("marketing") or {}).get("yandex_metrika_days", 30))
+                ya_res = web_analytics.sync_yandex_analytics(db_path=DB_PATH, days=days)
+                crm_storage.log_audit(
+                    DB_PATH,
+                    actor_role=self._effective_role(),
+                    specialist="marketer",
+                    action="marketing_sync",
+                    target="yandex+site",
+                    status="ok" if (cat_res.get("ok") or ya_res.get("ok")) else "partial",
+                    evidence_summary=f"catalog={cat_res.get('items_count', 0)}, metrika={ya_res.get('metrika', {}).get('days_saved', 0)}d, wm={ya_res.get('webmaster', {}).get('queries_saved', 0)}q",
+                )
+                self.send_json({"ok": True, "catalog": cat_res, "yandex": ya_res, "summary": web_analytics.get_marketing_summary(DB_PATH)})
+                return
+
+            # --- 5. Импорт 1С (Dry-Run -> Exact-Call Commit -> Rollback) ---
+            if parsed.path == "/api/ingest/dry-run":
+                if not self._require_manager():
+                    return
+                fname = Path(str(data.get("file_name", ""))).name
+                if not fname:
+                    self.send_json({"error": "Укажите имя файла из папки inbox_1c."}, status=400)
+                    return
+                target = (_inbox_dir(DB_PATH) / fname).resolve()
+                if target.parent != _inbox_dir(DB_PATH).resolve() or not target.is_file():
+                    self.send_json({"error": f"Файл '{fname}' не найден в папке inbox_1c."}, status=404)
+                    return
+                try:
+                    res = ingest_1c.dry_run_ingest(target, DB_PATH, actor_role=self._effective_role())
+                    self.send_json(res)
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+
+            if parsed.path == "/api/ingest/commit":
+                if not self._require_manager():
+                    return
+                apr_id = str(data.get("approval_id", "")).strip()
+                if not apr_id:
+                    self.send_json({"error": "Укажите approval_id из предпросмотра Dry-Run."}, status=400)
+                    return
+                with WRITE_LOCK:
+                    res = ingest_1c.commit_ingest(apr_id, DB_PATH, actor_role=self._effective_role())
+                self.send_json(res, status=200 if res.get("ok") else 409)
+                return
+
+            if parsed.path == "/api/ingest/rollback":
+                if not self._require_manager():
+                    return
+                with WRITE_LOCK:
+                    res = ingest_1c.rollback_last_ingest(DB_PATH, actor_role=self._effective_role())
+                self.send_json(res, status=200 if res.get("ok") else 400)
+                return
+
+            # --- 6. Admin Control Plane ---
+            if parsed.path == "/api/admin/devices":
+                if not self._require_admin():
+                    return
+                try:
+                    reg = control_plane.register_device(
+                        DB_PATH,
+                        name=str(data.get("name", "")),
+                        role=str(data.get("role", "office")),
+                        actor_role="admin",
+                    )
+                    self.send_json(reg, status=201)
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+
+            if parsed.path == "/api/admin/devices/status":
+                if not self._require_admin():
+                    return
+                try:
+                    upd = control_plane.update_device(
+                        DB_PATH,
+                        str(data.get("device_id", "")).strip(),
+                        status=data.get("status"),
+                        remote_config=data.get("remote_config"),
+                        actor_role="admin",
+                    )
+                    self.send_json(upd)
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+
+            if parsed.path == "/api/admin/llm/profiles":
+                if not self._require_admin():
+                    return
+                try:
+                    if data.get("activate_id"):
+                        prof = llm_adapter.activate_profile(DB_PATH, int(data["activate_id"]))
+                    else:
+                        prof = llm_adapter.save_profile(
+                            DB_PATH,
+                            name=str(data.get("name", "")),
+                            provider=str(data.get("provider", "ollama")),
+                            base_url=str(data.get("base_url", "")),
+                            model=str(data.get("model", "")),
+                            api_key_env=str(data.get("api_key_env", "")),
+                            num_ctx=int(data.get("num_ctx") or 4096),
+                            timeout_sec=int(data.get("timeout_sec") or 90),
+                            activate=bool(data.get("activate", True)),
+                        )
+                    crm_storage.log_audit(
+                        DB_PATH,
+                        actor_role="admin",
+                        action="llm_profile_update",
+                        target=prof.name,
+                        status="ok",
+                        evidence_summary=f"{prof.provider} / {prof.model}",
+                    )
+                    self.send_json(
+                        {
+                            "ok": True,
+                            "active": prof.to_public_dict(),
+                            "profiles": [p.to_public_dict() for p in llm_adapter.list_profiles(DB_PATH)],
+                        }
+                    )
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+
+            if parsed.path == "/api/admin/llm/test":
+                if not self._require_admin():
+                    return
+                prof = llm_adapter.get_active_profile(DB_PATH)
+                self.send_json(llm_adapter.test_profile_connection(prof))
+                return
+
+            if parsed.path == "/api/admin/evals":
+                if not self._require_admin():
+                    return
+                mode = str(data.get("mode", "offline")).strip().lower()
+                with ASK_LOCK:
+                    res = (
+                        crm_evals.run_live_evals(DB_PATH, save=True)
+                        if mode == "live"
+                        else crm_evals.run_offline_evals(save_to_db=DB_PATH)
+                    )
+                self.send_json(res)
+                return
+
+            self.send_json({"error": "Маршрут не найден"}, status=404)
         except Exception as err:
             self.send_json({"error": f"Внутренняя ошибка сервера: {err}"}, status=500)
 
@@ -533,41 +920,58 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global SHARE_READONLY, SHARE_USER, SHARE_PIN, PORT
+    global SHARE_READONLY, SHARE_USER, SHARE_PIN, ADMIN_PIN, PORT
 
-    parser = argparse.ArgumentParser(description="BI-дашборд и SQL-агент «Крепкий Орешек»")
+    parser = argparse.ArgumentParser(description="Автономная ИИ-CRM и BI-дашборд «Крепкий Орешек»")
     parser.add_argument("--no-browser", action="store_true", help="Не открывать браузер автоматически")
+    parser.add_argument("--no-startup-sync", action="store_true", help="Не запускать фоновую синхронизацию при старте")
     parser.add_argument("--port", type=int, default=PORT, help=f"Порт HTTP-сервера (по умолчанию {PORT})")
     parser.add_argument(
         "--share-readonly",
         action="store_true",
-        help="Безопасный гостевой режим для удалённой ссылки: Basic Auth, 0% ПДн (CRM и запись отключены), только дашборд + SQL-Агент",
+        help="Безопасный гостевой режим для удалённой ссылки: Basic Auth, 0% ПДн (CRM/1С/Админ отключены), только Дашборд + Маркетинг + BI/Маркетолог",
     )
     parser.add_argument("--user", default="demo", help="Логин для --share-readonly (по умолчанию demo)")
     parser.add_argument("--pin", default="", help="Пароль для --share-readonly (если пусто — генерируется автоматически)")
+    parser.add_argument("--admin-pin", default="", help="PIN для Админ-панели / Control Plane (или KO_ADMIN_PIN в .env)")
     args = parser.parse_args()
 
     if not DB_PATH.exists():
         print(f"База данных не найдена: {DB_PATH}. Сначала запустите etl.py.")
         sys.exit(1)
 
+    crm_storage.ensure_crm_schema(DB_PATH)
+    _inbox_dir(DB_PATH).mkdir(parents=True, exist_ok=True)
+
     PORT = int(args.port)
     SHARE_READONLY = bool(args.share_readonly)
     if SHARE_READONLY:
         SHARE_USER = (args.user or "demo").strip() or "demo"
         SHARE_PIN = (args.pin or os.getenv("KO_SHARE_PIN", "")).strip() or _generate_share_pin()
+    else:
+        ADMIN_PIN = (
+            args.admin_pin
+            or crm_storage.get_secret("KO_ADMIN_PIN")
+            or _generate_pin("admin")
+        ).strip()
+
+    if not args.no_startup_sync:
+        threading.Thread(target=_startup_background_sync, args=(DB_PATH,), daemon=True).start()
 
     server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
     url = f"http://{HOST}:{PORT}"
-    print(f"BI-дашборд «Крепкий Орешек» запущен: {url}", flush=True)
+    print(f"ИИ-CRM «Крепкий Орешек» запущена: {url}", flush=True)
     if SHARE_READONLY:
         print("=" * 64, flush=True)
-        print("ГОСТЕВОЙ РЕЖИМ READ-ONLY АКТИВЕН (0% ПДн · CRM и запись заблокированы)", flush=True)
+        print("ГОСТЕВОЙ РЕЖИМ READ-ONLY АКТИВЕН (0% ПДн · CRM, 1С и Админ заблокированы)", flush=True)
         print(f"  Логин:  {SHARE_USER}", flush=True)
         print(f"  Пароль: {SHARE_PIN}", flush=True)
         print("  Заголовки безопасности: X-Robots-Tag: noindex, Cache-Control: no-store", flush=True)
         print(f"  Для ссылки с телефона во 2-м окне запустите туннель на {url}", flush=True)
         print("=" * 64, flush=True)
+    else:
+        print(f"  Admin Control Plane PIN: {ADMIN_PIN}", flush=True)
+        print(f"  Папка входящих 1С:       {_inbox_dir(DB_PATH)}", flush=True)
     print("Для остановки нажмите Ctrl+C.", flush=True)
     if not args.no_browser and not SHARE_READONLY:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

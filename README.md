@@ -1,30 +1,30 @@
-# Аналитика и SSOT-база «Крепкий Орешек» (Череповец, 2015–2023)
+# Автономная нишевая ИИ-CRM и BI-аналитика «Крепкий Орешек» (v4.0)
 
-Учебный и практический проект по дата-аналитике (SQL + Python + локальный BI-дашборд + локальный SQL-агент на `qwen3.5:4b`).
+Автономная локальная ИИ-CRM и система управленческой аналитики для производственного бизнеса (Python + SQLite WAL/FTS5 + сменный LLM-адаптер + Оркестратор с 4 специалистами + Admin Control Plane).
 
-> **Конфиденциальность:** исходные файлы клиентов, SQLite-база (`data/`) и Excel-отчёты (`output/`) строго исключены из Git через `.gitignore`. В репозитории хранится только код, SQL-витрины и тесты на синтетических данных.
+> **Конфиденциальность:** исходные файлы клиентов, локальные секреты (`.env`), SQLite-база и бэкапы (`data/`), выгрузки 1С (`data/inbox_1c/`) и отчёты (`output/`) строго исключены из Git через `.gitignore`. В репозитории хранится только код, шаблон `company_profile.json`, скиллы и тесты.
 
-## Архитектура
-1. **`etl.py`** — читает Excel-файлы (`clients_2015.xlsx` – `clients_2023.xlsx`) в режиме **только чтение**, приводит форматы дат/телефонов/договоров/колонок к единому виду, отделяет строки Excel-итогов (`subtotal`), помечает полные дубли (`is_exact_duplicate`), группирует многопозиционные договоры в `orders`, объединяет клиентов в `clients` и собирает SQLite-базу `data/krepkiy_oreshek.db`.
-2. **`marts.sql`** — 8 SQL-витрин (Single Source of Truth):
-   - `v_yearly_kpi` — годовая выручка, заказы, заказчики, средний чек, срок изготовления, отсечённые итоги и дубли.
-   - `v_monthly_kpi` — помесячная динамика (выручка, заказы, чек, доля предоплаты).
-   - `v_prepayment_yearly` — доля предоплаты по годам на уровне договоров + аудит аномалий.
-   - `v_client_summary` / `v_client_yearly` — сегменты B2C / B2B, повторные клиенты, LTV.
-   - `v_dq_summary` / `v_duplicates_audit` / `v_reconciliation` — аудит качества данных и сверка с наивной суммой Excel.
-3. **`report_excel.py`** — выгружает все 8 витрин в отформатированный Excel-отчёт `output/krepkiy_oreshek_analytics.xlsx`.
-4. **`sql_agent.py`** — локальный SQL-агент (Ollama `qwen3.5:4b`) с защитой только-чтение (`validate_readonly_sql`) и **детектором вранья ИИ** (`verify_reply_numbers`), который сверяет каждое число в тексте модели с реальными числами SQL.
-5. **`dashboard.py` + `dashboard.html`** — локальный BI-дашборд (`http://127.0.0.1:8780`) с графиками, таблицами и конструктором витрин по запросу.
+## Ключевые модули
+- **`company_profile.json` + `crm_storage.py`** — тиражируемый профиль компании, SQLite в режиме `WAL`, атомарные бэкапы через `sqlite3.Connection.backup()`, Exact-Call Approvals со `State Hash` (NVIDIA NOCA), защита ручных полей менеджера и единый `audit_log`.
+- **`etl.py` + `marts.sql` + `insights.py`** — SSOT-конвейер Excel → SQLite, 13 аналитических SQL-витрин `v_*`, детерминированные «говорящие» выводы (`zlab-princeton` · `IBCS` · Яндекс DataLens/ШАД · AvitoTech).
+- **`ingest_1c.py`** — безопасный идемпотентный импорт выгрузок 1С (CSV `cp1251`/`utf-8-sig` и XLSX) из `data/inbox_1c/`: `Dry-Run → State Hash → Подтверждение → Автобэкап → UPSERT → Откат в 1 клик`.
+- **`web_analytics.py` + `catalog_sync.py`** — read-only pull-синхронизация Яндекс Метрики (визиты и 5 целей), Яндекс Вебмастера (SEO-запросы) и каталога сайта `krepky-new` в локальный индекс `FTS5` (токены `.env` изолированы от LLM — `Separation of Authority`).
+- **`llm_adapter.py`** — универсальный сменный LLM-адаптер (0 сторонних зависимостей): `rules_lite` (CPU-only без GPU), `ollama` с динамическим списком `/api/tags`, `openai_compat`, `anthropic`, `gemini` + 1 шаг авто-ремонта JSON.
+- **`crm_swarm.py` + `skills_crm/*.md` + `sql_agent.py`** — Оркестратор с Tool-Level RBAC (`guest` / `manager` / `admin`), 4 бизнес-специалиста (`BI-Аналитик`, `Маркетолог / Сайт & SEO`, `Менеджер CRM`, `Контролёр 1С`), 5 редактируемых `.md`-скиллов и независимый Критик (`Assessor` без инструментов).
+- **`control_plane.py` + `crm_evals.py`** — гибридный **Admin Control Plane** (реестр устройств, `SHA-256` токены, `heartbeat` с 0% ПДн, статусы `active/paused/revoked`, готовность к Timeweb) и встроенный Авто-Экзамен качества (12 offline code-graders + live LLM).
+- **`dashboard.py` + `dashboard.html` + `snapshot_export.py` + `report_excel.py` + `mcp_server.py`** — единый веб-интерфейс (включая гостевой режим `--share-readonly` с 0% ПДн), автономный офлайн HTML-снимок, Excel-отчёт с живыми формулами и графиками, Read-Only MCP-сервер.
 
 ## Запуск
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -X utf8 etl.py
-.\.venv\Scripts\python.exe -X utf8 report_excel.py
+# Офисный режим (CRM + 1С + ИИ-Рой + Admin Control Plane по PIN)
 .\.venv\Scripts\python.exe -X utf8 dashboard.py
+
+# Гостевой режим для руководства с телефона (Basic Auth, 0% ПДн, CRM/1С/Админ заблокированы)
+.\.venv\Scripts\python.exe -X utf8 dashboard.py --share-readonly --no-browser
 ```
 
-## Тесты
+## Тесты и Авто-Экзамен
 ```powershell
-.\.venv\Scripts\pytest.exe -v
+.\.venv\Scripts\python.exe -m pytest test_pipeline.py test_crm_step64.py -v
+.\.venv\Scripts\python.exe crm_evals.py --offline --no-save
 ```
