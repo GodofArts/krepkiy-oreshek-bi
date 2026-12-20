@@ -251,8 +251,8 @@ def _run_marketer(
                         "role": "system",
                         "content": (
                             "Ты Маркетолог и эксперт по сайту производителя дверей «Крепкий Орешек» (0% ПДн). "
-                            "Ответь структурированно на русском СТРОГО по JSON-уликам. "
-                            "Начни с главного бизнес-вывода. Не выдумывай чисел, моделей или цен."
+                            "Ответь обычным понятным русским текстом (1 главный вывод + 3–5 коротких пунктов с цифрами) СТРОГО по данным ниже. "
+                            "ЗАПРЕЩЕНО возвращать JSON, фигурные скобки или блоки ```json. Не выдумывай чисел, моделей или цен."
                         ),
                     },
                     {
@@ -270,6 +270,7 @@ def _run_marketer(
 
     return {
         "reply": reply,
+        "fallback_reply": det_reply,
         "source": source,
         "title": "Маркетинг, SEO и каталог сайта",
         "evidence": evidence,
@@ -363,7 +364,7 @@ def _run_crm_manager(
                         "role": "system",
                         "content": (
                             "Ты Менеджер локальной CRM «Крепкий Орешек». Дай краткую практическую сводку (2–4 предложения) "
-                            "СТРОГО по найденным записям из базы. Никаких выдуманных чисел или контактов."
+                            "обычным русским текстом СТРОГО по найденным записям из базы. ЗАПРЕЩЕНО возвращать JSON. Никаких выдуманных чисел или контактов."
                         ),
                     },
                     {"role": "user", "content": f"Запрос: {question}\nУлики:\n{json.dumps(evidence, ensure_ascii=False)}"},
@@ -378,6 +379,7 @@ def _run_crm_manager(
 
     return {
         "reply": reply,
+        "fallback_reply": det_reply,
         "source": source,
         "title": title,
         "evidence": evidence,
@@ -433,7 +435,7 @@ def _run_ops_1c(
                         "role": "system",
                         "content": (
                             "Ты Контролёр 1С и качества данных CRM «Крепкий Орешек». Дай краткий отчёт (2–4 предложения) "
-                            "СТРОГО по JSON-уликам: статус папки inbox_1c, бэкапы и главные замечания DQ."
+                            "обычным русским текстом СТРОГО по данным ниже: статус папки inbox_1c, бэкапы и главные замечания DQ. ЗАПРЕЩЕНО возвращать JSON."
                         ),
                     },
                     {"role": "user", "content": f"Запрос: {question}\nУлики:\n{json.dumps(evidence, ensure_ascii=False)}"},
@@ -451,12 +453,20 @@ def _run_ops_1c(
     ]
     return {
         "reply": reply,
+        "fallback_reply": det_reply,
         "source": source,
         "title": "Аудит папки 1С и качества данных",
         "evidence": evidence,
         "columns": ["Объект / Код DQ", "Статус / Уровень", "Комментарий"],
         "rows": rows_out,
     }
+
+
+def _looks_like_raw_json(text: str) -> bool:
+    s = (text or "").strip()
+    if s.startswith("```json") or (s.startswith("{") and s.endswith("}")):
+        return True
+    return False
 
 
 def assess_answer(
@@ -468,11 +478,12 @@ def assess_answer(
     rows: list[list[Any]],
     evidence: dict[str, Any],
     fact_check: dict[str, Any] | None = None,
+    fallback_reply: str = "",
 ) -> dict[str, Any]:
     """
     Независимый Критик / Assessor (паттерн NVIDIA NOCA):
     - Не имеет инструментов.
-    - Проверяет наличие улик, отсутствие утечек секретов и ПДн в гостевом режиме, и честность чисел.
+    - Проверяет наличие улик, отсутствие утечек секретов и ПДн в гостевом режиме, читаемость (не сырой JSON) и честность чисел.
     """
     reasons: list[str] = []
     verdict = "ok"
@@ -485,6 +496,12 @@ def assess_answer(
             "reason": "Критик заблокировал ответ: обнаружен фрагмент, похожий на секретный токен.",
             "reply": "Ответ заблокирован политикой Separation of Authority (секреты недоступны для вывода).",
         }
+
+    # 1b. Анти-сырой-JSON (если маленькая LLM ответила блоком JSON вместо русского текста)
+    if _looks_like_raw_json(final_reply) and fallback_reply:
+        final_reply = fallback_reply
+        verdict = "fixed"
+        reasons.append("Модель вернула сырой JSON — Критик заменил на чистую русскую сводку по уликам")
 
     # 2. Защита от утечки ПДн в гостевом режиме
     if role == "guest" and PHONE_LEAK_RE.search(final_reply):
@@ -620,6 +637,7 @@ def ask_crm_swarm(
     fact_check = None
     hypothesis = None
     sql_used = ""
+    fallback_reply = ""
 
     if specialist == "bi_analyst":
         res = sql_agent.ask_sql_agent(
@@ -641,6 +659,7 @@ def ask_crm_swarm(
     elif specialist == "marketer":
         res = _run_marketer(clean_q, db_path, profile)
         reply, source, title = res["reply"], res["source"], res["title"]
+        fallback_reply = str(res.get("fallback_reply", ""))
         cols, rows, evidence = res["columns"], res["rows"], res["evidence"]
         trace.append(
             f"Улики: Метрика визитов={evidence['metrika_kpi_30d']['visits_30d']}, "
@@ -650,11 +669,13 @@ def ask_crm_swarm(
     elif specialist == "crm_manager":
         res = _run_crm_manager(clean_q, db_path, profile)
         reply, source, title = res["reply"], res["source"], res["title"]
+        fallback_reply = str(res.get("fallback_reply", ""))
         cols, rows, evidence = res["columns"], res["rows"], res["evidence"]
         trace.append(f"Улики CRM: найдено строк={len(rows)}")
     else:
         res = _run_ops_1c(clean_q, db_path, eff_inbox, profile)
         reply, source, title = res["reply"], res["source"], res["title"]
+        fallback_reply = str(res.get("fallback_reply", ""))
         cols, rows, evidence = res["columns"], res["rows"], res["evidence"]
         trace.append(f"Улики 1С: файлов в inbox={len(evidence['inbox_files'])}, DQ={len(evidence['dq_summary'])}")
 
@@ -666,6 +687,7 @@ def ask_crm_swarm(
         rows=rows,
         evidence=evidence,
         fact_check=fact_check,
+        fallback_reply=fallback_reply,
     )
     latency_ms = int((time.perf_counter() - t0) * 1000)
     trace.append(f"Критик/Assessor: {critic['verdict']} ({critic['reason']}) · {latency_ms} мс")

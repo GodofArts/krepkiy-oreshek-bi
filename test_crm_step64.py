@@ -279,6 +279,20 @@ def test_swarm_rbac_skills_critic_and_audit(tmp_path: Path) -> None:
     assert len(r_mgr["rows"]) == 1
     assert crm_storage.list_audit_log(db, limit=10)
 
+    # 4. Критик заменяет сырой JSON на чистую русскую сводку
+    c_fix = crm_swarm.assess_answer(
+        role="guest",
+        specialist="marketer",
+        question="Воронка",
+        reply='```json\n{"business_conclusion": "ok"}\n```',
+        rows=[],
+        evidence={"metrika_kpi_30d": {"visits_30d": 34}},
+        fallback_reply="Сайт: 34 визита за 30 дней.",
+    )
+    assert c_fix["verdict"] == "fixed"
+    assert not c_fix["reply"].startswith("```json")
+    assert "34 визита" in c_fix["reply"]
+
 
 def test_control_plane_devices_heartbeat_and_evals(tmp_path: Path) -> None:
     db = _create_mini_db(tmp_path)
