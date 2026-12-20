@@ -230,8 +230,18 @@ def parse_date(val: Any) -> tuple[str | None, str | None]:
             return None, "OUT_OF_RANGE_DATE"
         return val.isoformat(), None
     text = clean_str(val)
-    # Поддержка строк вида "27,04,2017", "27.04.2017", "27/04/17", "2017-04-27"
-    m = re.search(r"(\d{1,2})[.,/\-](\d{1,2})[.,/\-](\d{2,4})", text)
+    # Сначала проверяем ISO-формат YYYY-MM-DD (чтобы "2026-12-01" не парсилось как "26-12-01")
+    m_iso = re.search(r"(?<!\d)(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?!\d)", text)
+    if m_iso:
+        y = int(m_iso.group(1))
+        if not (2010 <= y <= 2035):
+            return None, "OUT_OF_RANGE_DATE"
+        try:
+            return date(y, int(m_iso.group(2)), int(m_iso.group(3))).isoformat(), "STRING_DATE"
+        except ValueError:
+            return None, "INVALID_DATE"
+    # Поддержка строк вида "27,04,2017", "27.04.2017", "27/04/17"
+    m = re.search(r"(?<!\d)(\d{1,2})[.,/\-](\d{1,2})[.,/\-](\d{2,4})(?!\d)", text)
     if m:
         d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
         if y < 100:
@@ -240,15 +250,6 @@ def parse_date(val: Any) -> tuple[str | None, str | None]:
             return None, "OUT_OF_RANGE_DATE"
         try:
             return date(y, mo, d).isoformat(), "STRING_DATE"
-        except ValueError:
-            return None, "INVALID_DATE"
-    m_iso = re.search(r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})", text)
-    if m_iso:
-        y = int(m_iso.group(1))
-        if not (2010 <= y <= 2035):
-            return None, "OUT_OF_RANGE_DATE"
-        try:
-            return date(y, int(m_iso.group(2)), int(m_iso.group(3))).isoformat(), "STRING_DATE"
         except ValueError:
             return None, "INVALID_DATE"
     return None, "INVALID_DATE"

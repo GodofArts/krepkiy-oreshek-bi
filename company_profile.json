@@ -1,0 +1,32 @@
+{
+  "company_id": "krepkiy_oreshek",
+  "company_name": "Крепкий Орешек",
+  "city": "Череповец",
+  "region": "Вологодская область",
+  "currency": "RUB",
+  "currency_symbol": "₽",
+  "app_version": "4.0.0-step64",
+  "auth_mode": "roles",
+  "supported_auth_modes": ["roles", "open_office", "personal_accounts"],
+  "paths": {
+    "db_path": "data/krepkiy_oreshek.db",
+    "inbox_1c_dir": "data/inbox_1c",
+    "backups_dir": "data/backups",
+    "site_repo_dir": "../krepky-new",
+    "skills_dir": "skills_crm"
+  },
+  "crm": {
+    "protected_manual_fields": ["fio_raw", "phone_raw", "address_raw", "locks_config"],
+    "stalled_order_days": 14,
+    "approval_ttl_minutes": 30
+  },
+  "control_plane": {
+    "heartbeat_url": "",
+    "heartbeat_interval_sec": 300,
+    "device_name": "Офисный ПК (основной)"
+  },
+  "marketing": {
+    "yandex_metrika_days": 30,
+    "site_url": "https://krepkii-oreshek.ru"
+  }
+}
