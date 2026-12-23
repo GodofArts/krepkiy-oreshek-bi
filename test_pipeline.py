@@ -730,6 +730,50 @@ def test_2025_multipliers_balance_col_entity_names_and_comparable_yoy(tmp_path: 
     assert debt25["total_revenue"] == 100000.0
 
 
+def test_2026_open_vs_paid_debt_shifted_lock_row_and_outlier_contract(tmp_path: Path) -> None:
+    """Проверяет особенности живого 2026: open_debt vs paid_after_debt, сдвиг строки на 1 столбец, выброс 2283 и 'остаток:долг'."""
+    src_dir = tmp_path / "excels_2026"
+    src_dir.mkdir()
+
+    wb_c = Workbook()
+    ws_c = wb_c.active
+    ws_c.append(["Дата Заказа", "Дата готовности", "№ договора", "Ф.И.О. заказчика", "Адрес установки", "Толщина двери", "№ контактного телефона", "Размер двери", "Наружная отделка", "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предоплата", "остаток"])
+    for n in (2870, 2871, 2873, 2874, 2875):
+        ws_c.append([datetime(2026, 9, 10), datetime(2026, 10, 10), n, f"Клиент {n}", "ул. Ленина 1", "д=80", f"8921000{n}", "960*2050", "RAL 8017", "МДФ", "Кале", 50000, 25000, 25000])
+    # Долг в колонке 'остаток' (живой 2026 -> open_debt!)
+    ws_c.append([datetime(2026, 9, 28), datetime(2026, 10, 28), 2872, "Должник НАЛ", "пр. Победы 1", "д=60", "89210009999", "950*2050", "RAL 8017", "RAL 8017", "Кале", 58000, None, "долг"])
+    # Опечатка-выброс 2283 (не должна плодить 500 пропусков!)
+    ws_c.append([datetime(2026, 11, 13), datetime(2026, 12, 14), 2283, "Опечатка Номера", "ул. Раахе 1", "д=80", "89210008888", "890*2080", "RAL 7024", "ЛДСП", "Кале", 56000, 40000, 16000])
+    wb_c.save(src_dir / "clients_cash_2026.xlsx")
+
+    wb_cl = Workbook()
+    ws_cl = wb_cl.active
+    ws_cl.append(["Дата заказа", "Дата готовности", "№ счета", "Наименование предприятия", "Адрес установки", "Толщина двери", "Размеры", "№ контактного телефона", "Наружная отделка", "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл"])
+    # Открытый долг 2026 (prepay='долг')
+    ws_cl.append([datetime(2026, 7, 13), datetime(2026, 7, 28), "69 ООО ГОРДСАВЕР", "ООО Должник26", "без уст", "д=60", "930*2020", "89217771111", "RAL 7040", "RAL 7040", "прот", 41470, "долг"])
+    # Погашенный долг 2026 (col 14='долг', но prepay == amount -> paid_after_debt!)
+    ws_cl.append([datetime(2026, 7, 21), datetime(2026, 8, 5), "35 от ИП Белоярова Т.Ю.", "ООО Оплативший", "без уст", "д=60", "900*2000", "89217772222", "RAL 7040", "RAL 7040", "прот", "25440*3", 76320, "долг"])
+    # Сдвиг на 1 столбец вправо (замок в сумме, 49280 в предоплате, 49280 в col 14)
+    ws_cl.append([datetime(2026, 4, 1), datetime(2026, 4, 17), "31 от ООО ГОРДСАВЕР", "ООО Сдвиг", "без уст", "д=60", "840*1650", "89217773333", "RAL 8017", "RAL 8017", "RAL 9006", "противопожарный замок", 49280, 49280])
+    wb_cl.save(src_dir / "clients_cashless_2026.xlsx")
+
+    db_path = tmp_path / "test_2026.db"
+    stats = etl.run_etl(src_dir, db_path)
+    assert stats["reconciliation_variance"] == 0.0
+    assert stats["reserved_contracts"] == 0  # 2283 не создал 500 ложных пропусков!
+
+    ov = dashboard.get_overview_payload(db_path)
+    pt26 = [r for r in ov["payment_terms"] if r["year"] == 2026]
+    assert any(r["payment_channel"] == "cash" and r["payment_status"] == "open_debt" and r["total_revenue"] == 58000.0 for r in pt26)
+    assert any(r["payment_channel"] == "cashless" and r["payment_status"] == "open_debt" and r["total_revenue"] == 41470.0 for r in pt26)
+    assert any(r["payment_channel"] == "cashless" and r["payment_status"] == "paid_after_debt" and r["total_revenue"] == 76320.0 for r in pt26)
+
+    y26 = [r for r in ov["yearly"] if r["year"] == 2026][0]
+    # Безнал = 41470 + 76320 + 49280 (восстановленный сдвиг!) = 167070
+    assert y26["cashless_revenue"] == 167070.0
+
+
+
 
 
 

@@ -411,9 +411,10 @@ SELECT
     o.payment_status,
     CASE o.payment_status
         WHEN 'historical_closed' THEN 'Архив (погашено)'
+        WHEN 'paid_after_debt' THEN 'Погашен (был в долг)'
         WHEN 'paid' THEN 'Оплачено'
         WHEN 'partial' THEN 'Частично оплачено'
-        WHEN 'open_debt' THEN 'Открытый долг'
+        WHEN 'open_debt' THEN 'Открытый долг (!)'
         ELSE 'Ожидает оплаты'
     END AS status_label,
     COUNT(*) AS orders_count,

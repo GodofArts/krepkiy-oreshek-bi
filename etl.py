@@ -460,10 +460,12 @@ def detect_payment_status(
     total_prepay: float,
     source_file: str = "",
 ) -> str:
-    """Разделяет архивные закрытые сделки (<= 2025) и текущие открытые статусы оплаты (2026+ / ручные CRM)."""
+    """Разделяет архивные закрытые сделки (<= 2025) и живые статусы 2026+ (отличая открытый долг от погашенного)."""
     if source_year <= 2025 and source_file != "manual_crm":
         return "historical_closed"
     if payment_terms == "postpay_debt":
+        if total_amount > 0 and total_prepay >= total_amount:
+            return "paid_after_debt"
         return "open_debt"
     if total_amount > 0 and total_prepay >= total_amount:
         return "paid"
@@ -808,6 +810,8 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             locks_v = _cell(vv, col_map.get("locks"))
             amt_v = _cell(vv, col_map.get("amount"))
             prep_v = _cell(vv, col_map.get("prepay"))
+            bal_v = _cell(vv, col_map.get("balance")) if "balance" in col_map else None
+            bal_raw = clean_str(bal_v)
 
             amt_idx = col_map.get("amount", 11)
             amt_raw_f = _cell(vf, amt_idx)
@@ -875,10 +879,22 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             else:
                 row_type = "order_item"
 
-            # Восстановление сдвинутой суммы/предоплаты из колонок 14+ (например, стр. 82 НАЛ: 59000 | 30000 | Это Сашин Заказ)
+            # Восстановление сдвинутой суммы/предоплаты из колонок 14+ (например, стр. 82 НАЛ 2024: 59000 | 30000 | Это Сашин Заказ,
+            # или сдвиг на 1 столбец вправо в Безнале 2026 R26: замок в сумме, сумма в предоплате, предоплата в col 14)
             recovered_shift = False
             extra_notes_parts: list[str] = []
-            if row_type == "order_item" and amount_rub is None and extra_vals:
+            if row_type == "order_item" and amount_rub is None and amt_flag == "NON_NUMERIC_MONEY" and prepay_rub is not None and prepay_rub >= 1000 and extra_vals:
+                ext_num, ext_err = parse_money(extra_vals[0][1])
+                if ext_num is not None and ext_err in (None, "STRING_NUMBER") and ext_num >= 0:
+                    amount_rub = prepay_rub
+                    amt_flag = None
+                    prepay_rub = ext_num
+                    prep_flag = None
+                    recovered_shift = True
+                    extra_notes_parts = [clean_str(ev) for _, ev in extra_vals[1:]]
+                else:
+                    extra_notes_parts = [clean_str(ev) for _, ev in extra_vals]
+            elif row_type == "order_item" and amount_rub is None and extra_vals:
                 first_num, first_err = parse_money(extra_vals[0][1])
                 if first_num is not None and first_err in (None, "STRING_NUMBER") and first_num >= 1000:
                     amount_rub = first_num
@@ -897,6 +913,10 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     extra_notes_parts = [clean_str(ev) for _, ev in extra_vals]
             else:
                 extra_notes_parts = [clean_str(ev) for _, ev in extra_vals]
+
+            # Если в колонке 'остаток' написано текстом 'долг' / 'рассрочка' / 'взаимозачет', сохраняем в extra_notes
+            if bal_raw and any(kw in bal_raw.lower() for kw in ("долг", "рассрочк", "взаимозач", "взаимоч", "оплач")):
+                extra_notes_parts.append(f"остаток:{bal_raw}")
 
             extra_notes = " | ".join(p for p in extra_notes_parts if p)
 
@@ -1118,9 +1138,10 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     numeric_contracts_by_year_channel[(year, base_channel)].add(int(contract_norm))
 
             # Наследование даты заказа для многострочных договоров/счетов без повторения даты (в НАЛ и БЕЗНАЛ)
+            # Берём самую свежую дату этого номера счёта (чтобы повтор номера счёта в другом месяце не утягивал строку назад)
             if row_type == "order_item":
                 if ord_date and contract_norm and contract_norm not in NO_CONTRACT_MARKERS:
-                    contract_date_cache.setdefault(contract_norm, ord_date)
+                    contract_date_cache[contract_norm] = ord_date
                 elif ord_date is None and base_channel in ("cash", "cashless") and contract_norm in contract_date_cache:
                     ord_date = contract_date_cache[contract_norm]
                     issues_to_insert.append(
@@ -1282,14 +1303,30 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             )
 
     # Автоматический аудит пропусков нумерации (ERP Sequence Gap Audit) для раздельных каналов (2024+ НАЛ)
+    # Отсекаем единичные опечатки-выбросы (напр. 2283 вместо 2883) по медиане основного кластера
     for (y, ch), nums in numeric_contracts_by_year_channel.items():
         if y < 2024 or ch != "cash" or len(nums) < 5:
             continue
-        lo, hi = min(nums), max(nums)
+        sorted_nums = sorted(nums)
+        median_n = sorted_nums[len(sorted_nums) // 2]
+        inliers = [n for n in sorted_nums if abs(n - median_n) <= 250]
+        outliers = [n for n in sorted_nums if abs(n - median_n) > 250]
+        for out_n in outliers:
+            issues_to_insert.append(
+                (
+                    y, f"clients_cash_{y}.xlsx", None, None,
+                    "OUTLIER_CONTRACT_NUMBER", "warning",
+                    f"Номер договора {out_n} выбивается из основного диапазона (медиана {median_n}) — вероятна опечатка",
+                )
+            )
+        if len(inliers) < 5:
+            continue
+        lo, hi = min(inliers), max(inliers)
         if hi - lo > 500:
             continue
+        inlier_set = set(inliers)
         for missing_n in range(lo, hi + 1):
-            if missing_n not in nums:
+            if missing_n not in inlier_set:
                 c_str = str(missing_n)
                 rkey = (y, ch, c_str)
                 if rkey not in reserved_map:
