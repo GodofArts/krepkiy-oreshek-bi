@@ -134,7 +134,20 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH, *, act
     contract_norm = etl.normalize_contract(contract_raw)
     fio_norm = fio_raw.lower()
     phone_norm, phone_kind, _ = etl.normalize_phone(phone_raw)
-    client_type = etl.detect_client_type(contract_norm, fio_raw)
+    payment_channel = etl.clean_str(payload.get("payment_channel") or "")
+    if payment_channel not in ("cash", "cash_direct_cashbox", "cashless", "legacy_mixed"):
+        payment_channel = "cashless" if etl.detect_client_type(contract_norm, fio_raw) == "B2B" and ("сч" in contract_norm or "ооо" in contract_norm) else "cash"
+    client_type = etl.detect_client_type(contract_norm, fio_raw, base_channel=payment_channel)
+    legal_entity = etl.clean_str(payload.get("legal_entity") or "")
+    if legal_entity not in ("ИП", "ООО", "Не указано"):
+        legal_entity = etl.detect_legal_entity(contract_raw, payment_channel)
+    extra_notes = etl.clean_str(payload.get("extra_notes") or "")
+    if payment_channel == "cash" and etl.is_direct_cashbox_note(f"{extra_notes} {contract_raw}"):
+        payment_channel = "cash_direct_cashbox"
+    payment_terms = etl.clean_str(payload.get("payment_terms") or "")
+    if payment_terms not in ("prepaid_full", "prepaid_partial", "postpay_debt", "installment", "barter", "unknown"):
+        payment_terms = etl.detect_payment_terms(amount_rub, prepay_rub, "", extra_notes)
+    payment_status = etl.detect_payment_status(source_year, payment_terms, amount_rub, prepay_rub, "manual_crm")
     door_series, is_fireproof, has_thermo = etl.normalize_door_series(thick_raw)
     ext_finish_group = etl.normalize_finish_group(ext_raw, is_internal=False)
     int_finish_group = etl.normalize_finish_group(int_raw, is_internal=True)
@@ -215,8 +228,9 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH, *, act
                         ext_finish_group, int_finish_group,
                         lock_brand, has_closer,
                         delivery_mode, street_norm, district,
-                        amount_rub, prepay_rub, amount_formula, client_key, order_key
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        amount_rub, prepay_rub, amount_formula, client_key, order_key,
+                        payment_channel, legal_entity, payment_terms, payment_status, prepay_raw, extra_notes
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         source_year, "manual_crm", next_row, "order_item", 0, None,
@@ -229,6 +243,8 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH, *, act
                         lock_brand, has_closer,
                         delivery_mode, street_norm, district,
                         amount_rub, prepay_rub, None, client_key, order_key,
+                        payment_channel, legal_entity, payment_terms, payment_status,
+                        str(prepay_rub) if prepay_rub else "", extra_notes,
                     ),
                 )
 
@@ -236,12 +252,14 @@ def create_manual_order(payload: dict[str, Any], db_path: Path = DB_PATH, *, act
                     """
                     INSERT INTO orders (
                         order_key, source_year, order_date, ready_date, order_month, lead_time_days,
-                        contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct,
+                        payment_channel, legal_entity, payment_terms, payment_status, extra_notes, is_manual_override
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         order_key, source_year, ord_date, rdy_date, order_month, lead_days,
                         contract_norm, client_id, client_type, 1, amount_rub, prepay_rub, prepay_share,
+                        payment_channel, legal_entity, payment_terms, payment_status, extra_notes, 0,
                     ),
                 )
 
@@ -347,6 +365,18 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
     product_locks = _fetch_view(db_path, "v_product_locks")
     geo_districts = _fetch_view(db_path, "v_geography_districts")
     geo_streets = _fetch_view(db_path, "v_geography_streets")[:120]
+    try:
+        entity_channel = _fetch_view(db_path, "v_entity_channel_kpi")
+    except sqlite3.OperationalError:
+        entity_channel = []
+    try:
+        payment_terms = _fetch_view(db_path, "v_payment_terms_summary")
+    except sqlite3.OperationalError:
+        payment_terms = []
+    try:
+        reserved_contracts = _fetch_view(db_path, "v_reserved_contracts")
+    except sqlite3.OperationalError:
+        reserved_contracts = []
     coords_map = load_street_coords()
     geo_map_points: list[dict[str, Any]] = []
     for row in geo_streets:
@@ -401,6 +431,10 @@ def get_overview_payload(db_path: Path = DB_PATH) -> dict[str, Any]:
         "geo_districts": geo_districts,
         "geo_streets": geo_streets,
         "geo_map_points": geo_map_points,
+        "entity_channel": entity_channel,
+        "payment_terms": payment_terms,
+        "reserved_contracts": reserved_contracts,
+        "tax_reference": prof.get("tax_reference") or etl.load_tax_reference(),
     }
     payload["insights"] = insights.build_analytics_insights(payload)
     return payload
@@ -627,6 +661,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json({"query": q, "count": len(results), "results": results})
                 return
 
+            if parsed.path == "/api/reserved":
+                if not self._require_manager():
+                    return
+                items = crm_storage.list_reserved_contracts(DB_PATH)
+                self.send_json({"ok": True, "count": len(items), "items": items})
+                return
+
             if parsed.path == "/api/ingest/inbox":
                 if not self._require_manager():
                     return
@@ -722,6 +763,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 try:
                     created = create_manual_order(data, db_path=DB_PATH, actor_role=self._effective_role())
                     self.send_json(created, status=201)
+                except ValueError as err:
+                    self.send_json({"error": str(err)}, status=400)
+                return
+
+            # --- 1б. Adjustment Layer: ручное дозаполнение / аннулирование зарезервированного договора ---
+            if parsed.path == "/api/reserved/resolve":
+                if not self._require_manager():
+                    return
+                try:
+                    with WRITE_LOCK:
+                        resolved = crm_storage.save_reserved_override(DB_PATH, data, actor_role=self._effective_role())
+                    self.send_json(resolved, status=200)
                 except ValueError as err:
                     self.send_json({"error": str(err)}, status=400)
                 return

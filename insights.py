@@ -114,6 +114,7 @@ def _compute_comparable_yoy(
             delta_pct = round(100.0 * (cur_rev - prev_rev) / prev_rev, 1) if prev_rev > 0 else None
             return {
                 "is_partial_comparison": True,
+                "is_structural_break": False,
                 "current_year": last_year,
                 "prev_year": prev_year,
                 "months_count": len(month_nums),
@@ -126,12 +127,40 @@ def _compute_comparable_yoy(
                 "prev_orders": prev_ord,
             }
 
+    # Структурный разрыв (Semantic Layer): если последний год включает НАЛ+БЕЗНАЛ, а прошлые полные годы — только НАЛ,
+    # сравниваем строго сопоставимый НАЛ к НАЛ (с последним полным годом), не искажая YoY!
+    last_scope = str(last_row.get("data_scope") or "")
+    if last_scope == "cash_and_cashless" and not bool(last_row.get("is_comparable_yoy", 1)):
+        cash_cur = float(last_row.get("cash_revenue") or 0)
+        full_prev_candidates = [r for r in ordered[:-1] if not bool(r.get("is_partial_year"))]
+        ref_row = full_prev_candidates[-1] if full_prev_candidates else prev_row
+        ref_year = int(ref_row["year"])
+        ref_scope = str(ref_row.get("data_scope") or "")
+        ref_rev = float(ref_row.get("cash_revenue") or 0) if ref_scope == "cash_and_cashless" else float(ref_row.get("total_revenue") or 0)
+        if cash_cur > 0 and ref_rev > 0:
+            delta_pct = round(100.0 * (cash_cur - ref_rev) / ref_rev, 1)
+            return {
+                "is_partial_comparison": False,
+                "is_structural_break": True,
+                "current_year": last_year,
+                "prev_year": ref_year,
+                "months_count": int(last_row.get("months_covered") or 12),
+                "months_span": "НАЛ к НАЛ (полные годы)",
+                "label": f"НАЛ {last_year} vs НАЛ {ref_year}",
+                "current_revenue": cash_cur,
+                "prev_revenue": ref_rev,
+                "delta_pct": delta_pct,
+                "current_orders": int(last_row.get("b2c_orders") or 0),
+                "prev_orders": int(ref_row.get("orders_count") or 0),
+            }
+
     # Полные годы (или нет помесячной разбивки для сопоставления)
     cur_rev = float(last_row.get("total_revenue") or 0)
     prev_rev = float(prev_row.get("total_revenue") or 0)
     delta_pct = round(100.0 * (cur_rev - prev_rev) / prev_rev, 1) if prev_rev > 0 else None
     return {
         "is_partial_comparison": False,
+        "is_structural_break": False,
         "current_year": last_year,
         "prev_year": prev_year,
         "months_count": int(last_row.get("months_covered") or 12),
@@ -356,11 +385,24 @@ def build_analytics_insights(overview: dict[str, Any]) -> dict[str, Any]:
         )
 
     warnings: list[str] = []
-    if partial_year:
+    partial_years_all = [r for r in yearly if bool(r.get("is_partial_year"))]
+    for pr in partial_years_all:
+        py = int(pr["year"])
+        pm = int(pr.get("months_covered") or 0)
         warnings.append(
-            f"{partial_year} год неполный ({partial_span}, {partial_months} мес.) — сравнивайте его только с аналогичными месяцами прошлого года (IBCS)."
+            f"{py} год неполный ({pm} мес.) — сравнивайте его только с аналогичными месяцами других лет (IBCS)."
         )
-    if b2b_dropped:
+    split_years = [r for r in yearly if str(r.get("data_scope") or "") == "cash_and_cashless"]
+    if split_years and b2b_zero_years:
+        sy = int(split_years[-1]["year"])
+        c_rev = float(split_years[-1].get("cash_revenue") or 0)
+        cl_rev = float(split_years[-1].get("cashless_revenue") or 0)
+        tot_s = c_rev + cl_rev
+        cl_pct = round(100.0 * cl_rev / tot_s, 1) if tot_s > 0 else 0.0
+        warnings.append(
+            f"Структурный разрыв: в {', '.join(map(str, b2b_zero_years))} гг. был только НАЛ (0 B2B), а в {sy} добавлен БЕЗНАЛ ({fmt_mln(cl_rev)}, {fmt_pct(cl_pct)} выручки). Сравнивайте {sy} с {', '.join(map(str, b2b_zero_years))} отдельно по НАЛ."
+        )
+    elif b2b_dropped:
         warnings.append(
             f"В {', '.join(map(str, b2b_zero_years))} гг. число B2B-заказов в Excel упало до 0 (вероятно, учёт юрлиц перенесён в 1С)."
         )

@@ -5,7 +5,13 @@
   "region": "Вологодская область",
   "currency": "RUB",
   "currency_symbol": "₽",
-  "app_version": "4.0.0-step64",
+  "app_version": "4.1.0-2024-channels",
+  "tax_reference": {
+    "ip_rate_pct": 5.0,
+    "ooo_rate_pct": 22.0,
+    "usn_vat_threshold_rub": 60000000,
+    "note": "Справочные расчётные ставки (ИП ~5%, ООО ~22% НДС/ОСНО) для управленческого сравнения. Не заменяют бухгалтерский расчёт в 1С."
+  },
   "auth_mode": "roles",
   "supported_auth_modes": ["roles", "open_office", "personal_accounts"],
   "paths": {

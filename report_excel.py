@@ -24,6 +24,9 @@ DEFAULT_REPORT_PATH = PROJECT_DIR / "output" / "krepkiy_oreshek_analytics.xlsx"
 
 SHEETS = [
     ("Годовая сводка", "SELECT * FROM v_yearly_kpi"),
+    ("Каналы и ИП-ООО", "SELECT year, channel_label, legal_entity, client_type, orders_count, items_count, unique_clients, gross_revenue, avg_order_check, total_prepay, est_tax_rate_pct, est_tax_rub, est_net_after_tax FROM v_entity_channel_kpi"),
+    ("Условия оплаты", "SELECT year, payment_channel, terms_label, status_label, orders_count, items_count, total_revenue, total_prepay, share_of_year_revenue_pct FROM v_payment_terms_summary"),
+    ("Резерв договоров", "SELECT year, payment_channel, contract_num, reason_label, status_label, order_date, override_amount, note, updated_at FROM v_reserved_contracts"),
     ("Помесячно", "SELECT * FROM v_monthly_kpi"),
     ("Предоплата", "SELECT * FROM v_prepayment_yearly"),
     ("Клиенты B2C-B2B", "SELECT * FROM v_client_summary"),
@@ -108,6 +111,27 @@ COL_SPEC: dict[str, tuple[str, str]] = {
     "amount_rub": ("Сумма", "rub"),
     "prepay_rub": ("Предоплата", "rub"),
     "duplicate_of_row": ("Дубль строки", "int"),
+    "cash_revenue": ("НАЛ (вкл. в кассу)", "rub"),
+    "direct_cashbox_revenue": ("В кассу (Сашин заказ)", "rub"),
+    "cashless_revenue": ("БЕЗНАЛ", "rub"),
+    "data_scope": ("Охват данных", "text"),
+    "is_comparable_yoy": ("Сопоставим YoY", "int"),
+    "comparability_note": ("Сопоставимость", "text"),
+    "payment_channel": ("Канал", "text"),
+    "channel_label": ("Канал оплаты", "text"),
+    "legal_entity": ("Наше юрлицо", "text"),
+    "gross_revenue": ("Валовая выручка", "rub"),
+    "est_tax_rate_pct": ("Ставка налога*", "pct_raw"),
+    "est_tax_rub": ("Оценка налога*", "rub"),
+    "est_net_after_tax": ("После налога*", "rub"),
+    "terms_label": ("Условия оплаты", "text"),
+    "status_label": ("Статус", "text"),
+    "share_of_year_revenue_pct": ("Доля года", "pct_raw"),
+    "contract_num": ("№ договора", "id"),
+    "reason_label": ("Причина резерва", "text"),
+    "override_amount": ("Внесённая сумма", "rub"),
+    "note": ("Пояснение", "text"),
+    "updated_at": ("Обновлено", "text"),
 }
 
 # Какие листы и колонки получают живую строку «Итого» (=SUM / =IFERROR)
@@ -115,7 +139,10 @@ TOTAL_SUM_COLS: dict[str, set[str]] = {
     "Годовая сводка": {
         "raw_non_empty_rows", "subtotal_rows", "exact_duplicate_rows", "clean_items",
         "orders_count", "b2b_orders", "b2c_orders", "total_revenue", "duplicate_revenue_excluded",
+        "cash_revenue", "direct_cashbox_revenue", "cashless_revenue",
     },
+    "Каналы и ИП-ООО": {"orders_count", "items_count", "gross_revenue", "total_prepay", "est_tax_rub", "est_net_after_tax"},
+    "Условия оплаты": {"orders_count", "items_count", "total_revenue", "total_prepay"},
     "Предоплата": {"total_orders", "orders_with_prepay", "total_revenue", "revenue_with_prepay", "total_prepay", "prepay_gt_order_anomalies"},
     "Клиенты B2C-B2B": {"unique_clients", "repeat_clients", "total_orders", "total_revenue"},
     "Серии дверей": {"items_count", "total_revenue", "fireproof_cnt", "thermo_cnt"},

@@ -937,10 +937,31 @@
         <div class="panel-head">
           <div class="panel-titles">
             <h2>Годовая сводка показателей</h2>
-            <p class="panel-sub">Нажмите на заголовок столбца для сортировки · источник: v_yearly_kpi</p>
+            <p class="panel-sub">Нажмите на заголовок столбца для сортировки · источник: v_yearly_kpi (включает флаги структурного разрыва data_scope / is_comparable_yoy)</p>
           </div>
         </div>
         <div class="table-wrap" id="tbl-yearly"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Каналы оплаты и юрлица (НАЛ / Напрямую в кассу / Безнал · ИП vs ООО)</h2>
+            <p class="panel-sub" id="sub-entity-channel">Источник: v_entity_channel_kpi · валовая выручка (Gross) и справочная оценка после расчётного налога из company_profile.json</p>
+          </div>
+        </div>
+        <div class="factoid-grid" id="channel-factoids" style="margin-bottom:12px;"></div>
+        <div class="table-wrap" id="tbl-entity-channel"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
+            <h2>Условия оплаты (работа в долг / рассрочка / взаимозачёт / предоплата)</h2>
+            <p class="panel-sub">Источник: v_payment_terms_summary · архивные долги (≤ 2024) помечены как погашенные и не смешиваются с открытой дебиторкой</p>
+          </div>
+        </div>
+        <div class="table-wrap" id="tbl-payment-terms"></div>
       </article>
     </section>
 
@@ -1205,6 +1226,41 @@
       <article class="panel">
         <div class="panel-head">
           <div class="panel-titles">
+            <h2>Реестр зарезервированных и пропущенных договоров (Adjustment Layer)</h2>
+            <p class="panel-sub">Пустые строки-резервы, затёртые формулой суммы (№2649) и пропуски нумерации · правки сохраняются в CRM и не стираются при будущих загрузках 2025–2026</p>
+          </div>
+          <div class="panel-controls no-print">
+            <button class="btn-secondary" id="reserved-refresh-btn" type="button">Обновить реестр</button>
+          </div>
+        </div>
+        <div id="reserved-status" class="panel-sub" aria-live="polite" style="margin-bottom:8px;">Нажмите «Заполнить» или введите номер договора ниже, чтобы внести данные с бумажного бланка или аннулировать номер.</div>
+        <div class="table-wrap" id="tbl-reserved-crm" style="margin-bottom:14px;"></div>
+        <form id="reserved-form">
+          <div class="form-grid">
+            <label>Год*<input name="year" type="number" id="res-year" value="2024" min="2015" max="2035" required /></label>
+            <label>Канал<select name="payment_channel" id="res-channel"><option value="cash">НАЛ (договоры)</option><option value="cash_direct_cashbox">НАЛ — в кассу (Сашин заказ)</option><option value="cashless">БЕЗНАЛ (счета)</option></select></label>
+            <label>№ договора*<input name="contract_num" type="text" id="res-contract" placeholder="2687 / 2726 / 2649…" required /></label>
+            <label>Действие*<select name="status" id="res-status"><option value="filled">Заполнить (добавить в выручку)</option><option value="voided">Аннулировать бланк (voided)</option></select></label>
+            <label>Дата заказа<input name="order_date" type="date" id="res-date" /></label>
+            <label>Юрлицо<select name="legal_entity" id="res-entity"><option value="ИП">ИП</option><option value="ООО">ООО</option></select></label>
+            <label>ФИО / организация<input name="fio" type="text" id="res-fio" placeholder="Для статуса 'Заполнить'" /></label>
+            <label>Телефон<input name="phone" type="tel" id="res-phone" placeholder="+7 921…" /></label>
+            <label>Адрес / самовывоз<input name="address" type="text" id="res-address" placeholder="ул. Ленина 10…" /></label>
+            <label>Толщина двери<input name="door_thickness" type="text" id="res-thick" placeholder="д=80…" /></label>
+            <label>Сумма (₽)<input name="amount" type="number" step="0.01" min="0" id="res-amount" placeholder="45000" /></label>
+            <label>Предоплата (₽)<input name="prepay" type="number" step="0.01" min="0" id="res-prepay" placeholder="20000" /></label>
+            <label>Причина / заметка аудита<input name="adjustment_reason" type="text" id="res-reason" placeholder="Внесено с бумажного договора / бланк испорчен" /></label>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <button class="btn-primary" id="reserved-save-btn" type="submit">Сохранить правку резерва</button>
+            <span id="reserved-save-status" class="panel-sub" aria-live="polite">Правки автоматически логируются в audit_log.</span>
+          </div>
+        </form>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div class="panel-titles">
             <h2>Добавить новый заказ в SQLite SSOT</h2>
             <p class="panel-sub">Исходные файлы Excel не изменяются; вручную внесённые поля клиента автоматически защищаются от затирания 1С</p>
           </div>
@@ -1463,6 +1519,30 @@
       ext_finish: { label: "Нар. отделка", type: "text" },
       int_finish: { label: "Внут. отделка", type: "text" },
       locks_config: { label: "Замки", type: "text" },
+      cash_revenue: { label: "НАЛ (вкл. в кассу)", type: "rub" },
+      direct_cashbox_revenue: { label: "В кассу (Саша)", type: "rub" },
+      cashless_revenue: { label: "БЕЗНАЛ", type: "rub" },
+      data_scope: { label: "Охват данных", type: "text" },
+      is_comparable_yoy: { label: "Сопоставим YoY", type: "bool" },
+      comparability_note: { label: "Комментарий сопоставимости", type: "text" },
+      payment_channel: { label: "Канал", type: "text" },
+      channel_label: { label: "Канал оплаты", type: "text" },
+      legal_entity: { label: "Наше юрлицо", type: "text" },
+      gross_revenue: { label: "Валовая выручка", type: "rub" },
+      est_tax_rate_pct: { label: "Ставка налога*", type: "pct" },
+      est_tax_rub: { label: "Оценка налога*", type: "rub" },
+      est_net_after_tax: { label: "После налога*", type: "rub" },
+      usn_threshold_rub: { label: "Порог УСН", type: "rub" },
+      usn_threshold_pct: { label: "Доля порога УСН", type: "pct" },
+      terms_label: { label: "Условия оплаты", type: "text" },
+      status_label: { label: "Статус оплаты", type: "text" },
+      share_of_year_revenue_pct: { label: "Доля года", type: "pct" },
+      contract_num: { label: "№ договора", type: "id" },
+      reason_label: { label: "Причина резерва", type: "text" },
+      status_label_res: { label: "Статус", type: "text" },
+      override_amount: { label: "Внесённая сумма", type: "rub" },
+      note: { label: "Пояснение", type: "text" },
+      updated_at: { label: "Обновлено", type: "text" },
     };
 
     let DATA = null;
@@ -2227,6 +2307,7 @@
       renderTable("tbl-yearly", d.yearly || [], null, {
         highlightFn: (r) => peakYear != null && Number(r.year) === Number(peakYear),
       });
+      renderEntityChannelAndTerms(d);
 
       const mRows = SELECTED_YEAR === "all" ? (d.monthly || []) : (d.monthly || []).filter((r) => String(r.year) === SELECTED_YEAR);
       renderMonthlyChart(d.monthly || [], SELECTED_YEAR, MONTHLY_METRIC);
@@ -2291,6 +2372,114 @@
       if (document.getElementById("tbl-dups")) renderTable("tbl-dups", d.dups_audit || []);
     }
 
+    function renderEntityChannelAndTerms(d) {
+      const ecRows = d.entity_channel || [];
+      const ptRows = d.payment_terms || [];
+      const taxRef = d.tax_reference || {};
+      const subEl = document.getElementById("sub-entity-channel");
+      if (subEl && taxRef.note) {
+        subEl.textContent = `Источник: v_entity_channel_kpi · ${taxRef.note}`;
+      }
+      const fGrid = document.getElementById("channel-factoids");
+      if (fGrid) {
+        const splitYears = [...new Set(ecRows.filter((r) => r.payment_channel !== "legacy_mixed").map((r) => Number(r.year)))].sort((a, b) => b - a);
+        const targetYear = splitYears.length ? splitYears[0] : null;
+        if (targetYear != null) {
+          const yRows = ecRows.filter((r) => Number(r.year) === targetYear);
+          const cashSum = yRows.filter((r) => r.payment_channel === "cash" || r.payment_channel === "cash_direct_cashbox").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
+          const cashboxSum = yRows.filter((r) => r.payment_channel === "cash_direct_cashbox").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
+          const cashlessSum = yRows.filter((r) => r.payment_channel === "cashless").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
+          const ipSum = yRows.filter((r) => r.legal_entity === "ИП").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
+          const oooSum = yRows.filter((r) => r.legal_entity === "ООО").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
+          const tot = cashSum + cashlessSum || 1;
+          const ipThr = Number(taxRef.usn_vat_threshold_rub || 60000000);
+          const ipThrPct = ipThr > 0 ? (100 * ipSum / ipThr) : 0;
+          fGrid.innerHTML = [
+            `<div class="factoid"><div class="factoid-label">НАЛ ${targetYear} (вкл. в кассу)</div><div class="factoid-val">${fmtRub(cashSum)}</div><div class="factoid-sub">${fmtPct(100 * cashSum / tot)} · из них в кассу (Саша): ${fmtRub(cashboxSum)}</div></div>`,
+            `<div class="factoid"><div class="factoid-label">БЕЗНАЛ ${targetYear}</div><div class="factoid-val">${fmtRub(cashlessSum)}</div><div class="factoid-sub">${fmtPct(100 * cashlessSum / tot)} всей выручки ${targetYear}</div></div>`,
+            `<div class="factoid"><div class="factoid-label">ИП ${targetYear} (ставка ~${taxRef.ip_rate_pct ?? 5}%)</div><div class="factoid-val">${fmtRub(ipSum)}</div><div class="factoid-sub">${fmtPct(ipThrPct)} от порога УСН ${fmtMln(ipThr)}</div></div>`,
+            `<div class="factoid"><div class="factoid-label">ООО ${targetYear} (ставка ~${taxRef.ooo_rate_pct ?? 22}%)</div><div class="factoid-val">${fmtRub(oooSum)}</div><div class="factoid-sub">Справочно после налога: ${fmtRub(oooSum * (1 - Number(taxRef.ooo_rate_pct ?? 22) / 100))}</div></div>`,
+          ].join("");
+        } else {
+          fGrid.innerHTML = "";
+        }
+      }
+      const ecCols = ["year", "channel_label", "legal_entity", "client_type", "orders_count", "items_count", "gross_revenue", "avg_order_check", "est_tax_rate_pct", "est_net_after_tax"];
+      renderTable("tbl-entity-channel", ecRows.filter((r) => r.payment_channel !== "legacy_mixed").length ? ecRows.filter((r) => r.payment_channel !== "legacy_mixed") : ecRows, ecCols);
+      const ptCols = ["year", "payment_channel", "terms_label", "status_label", "orders_count", "items_count", "total_revenue", "total_prepay", "share_of_year_revenue_pct"];
+      renderTable("tbl-payment-terms", ptRows.filter((r) => Number(r.year) >= 2024).length ? ptRows.filter((r) => Number(r.year) >= 2024) : ptRows.slice(0, 20), ptCols);
+    }
+
+    async function loadReservedContracts() {
+      const box = document.getElementById("tbl-reserved-crm");
+      const st = document.getElementById("reserved-status");
+      if (!box) return;
+      try {
+        const res = await fetch("/api/reserved");
+        const data = await res.json();
+        if (!res.ok) {
+          if (st) st.textContent = "Ошибка загрузки реестра: " + (data.error || res.status);
+          return;
+        }
+        const items = data.items || [];
+        const openCnt = items.filter((r) => !["filled", "voided"].includes(r.effective_status)).length;
+        if (st) st.textContent = `Всего в реестре: ${items.length} · ожидают решения: ${openCnt}. Нажмите на строку таблицы, чтобы подставить договор в форму ниже.`;
+        const cols = ["year", "contract_num", "reason_label", "status_label", "order_date", "override_amount", "note", "updated_at"];
+        renderTable("tbl-reserved-crm", items, cols);
+        box.querySelectorAll("tbody tr").forEach((tr, idx) => {
+          const item = items[idx];
+          if (!item) return;
+          tr.style.cursor = "pointer";
+          tr.addEventListener("click", () => {
+            const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
+            setV("res-year", item.year);
+            setV("res-channel", item.payment_channel || "cash");
+            setV("res-contract", item.contract_num);
+            setV("res-date", item.order_date || "");
+            setV("res-amount", item.override_amount > 0 ? item.override_amount : "");
+            setV("res-reason", item.note || "");
+            if (st) st.textContent = `Выбран договор №${item.contract_num} (${item.year}) — заполните форму ниже или выберите «Аннулировать бланк».`;
+          });
+        });
+      } catch (err) {
+        if (st) st.textContent = "Ошибка сети: " + err.message;
+      }
+    }
+
+    const resRefreshBtn = document.getElementById("reserved-refresh-btn");
+    if (resRefreshBtn) resRefreshBtn.addEventListener("click", loadReservedContracts);
+
+    const reservedForm = document.getElementById("reserved-form");
+    if (reservedForm) {
+      reservedForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("reserved-save-btn");
+        const st = document.getElementById("reserved-save-status");
+        btn.disabled = true;
+        st.textContent = "Сохраняю правку резерва…";
+        const payload = Object.fromEntries(new FormData(reservedForm).entries());
+        try {
+          const res = await fetch("/api/reserved/resolve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            st.textContent = "Ошибка: " + (data.error || res.status);
+          } else {
+            st.textContent = `Сохранено: договор №${data.contract_num} (${data.year}) -> ${data.status} (${fmtRub(data.amount_rub)}). Витрины обновлены.`;
+            await loadReservedContracts();
+            await reloadOverview();
+          }
+        } catch (err) {
+          st.textContent = "Ошибка сети: " + err.message;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
     /* Навигация вкладок + синхронизация с URL (?tab=...) */
     function activateTab(viewName, syncUrl = true) {
       const targetTab = document.querySelector(`.tab[data-view="${viewName}"]`);
@@ -2313,7 +2502,7 @@
       }
       if (viewName === "product" && MAP_INSTANCE) setTimeout(() => MAP_INSTANCE.invalidateSize(), 60);
       if (viewName === "marketing" && !IS_SNAPSHOT) loadMarketing();
-      if (viewName === "crm" && !IS_SNAPSHOT) loadInbox1c();
+      if (viewName === "crm" && !IS_SNAPSHOT) { loadInbox1c(); loadReservedContracts(); }
       if (viewName === "agent" && !IS_SNAPSHOT) loadSkills();
       if (viewName === "admin" && !IS_SNAPSHOT && getAdminPin()) loadAdminStatus();
     }

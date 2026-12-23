@@ -25,42 +25,7 @@ def _build_sandbox_db(tmp_dir: Path) -> Path:
     db = tmp_dir / "eval_sandbox.db"
     conn = crm_storage.open_db(db, readonly=False)
     try:
-        conn.executescript(
-            """
-            CREATE TABLE raw_rows (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_year INTEGER, source_file TEXT, excel_row INTEGER,
-                row_type TEXT, is_exact_duplicate INTEGER, duplicate_of_row INTEGER,
-                order_date TEXT, ready_date TEXT, order_month INTEGER,
-                contract_raw TEXT, contract_norm TEXT, fio_raw TEXT, fio_norm TEXT,
-                client_type TEXT, address_raw TEXT, door_thickness TEXT,
-                phone_raw TEXT, phone_norm TEXT, phone_kind TEXT,
-                door_size TEXT, door_price REAL, ext_finish TEXT, int_finish TEXT,
-                locks_config TEXT, door_series TEXT, is_fireproof INTEGER, has_thermo INTEGER,
-                ext_finish_group TEXT, int_finish_group TEXT, lock_brand TEXT, has_closer INTEGER,
-                delivery_mode TEXT, street_norm TEXT, district TEXT,
-                amount_rub REAL, prepay_rub REAL, amount_formula TEXT, client_key TEXT, order_key TEXT
-            );
-            CREATE TABLE clients (
-                client_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                client_key TEXT UNIQUE, display_name TEXT, phone_norm TEXT,
-                client_type TEXT, first_year INTEGER, last_year INTEGER,
-                orders_count INTEGER, items_count INTEGER, total_spent REAL, avg_order_check REAL
-            );
-            CREATE TABLE orders (
-                order_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_key TEXT UNIQUE, source_year INTEGER, order_date TEXT, ready_date TEXT,
-                order_month INTEGER, lead_time_days INTEGER, contract_norm TEXT,
-                client_id INTEGER, client_type TEXT, items_count INTEGER,
-                total_amount REAL, total_prepay REAL, prepay_share_pct REAL
-            );
-            CREATE TABLE dq_issues (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_year INTEGER, source_file TEXT, excel_row INTEGER,
-                order_key TEXT, issue_code TEXT, severity TEXT, details TEXT
-            );
-            """
-        )
+        etl.init_schema(conn)
         conn.execute(
             "INSERT INTO clients (client_key, display_name, phone_norm, client_type, first_year, last_year, orders_count, items_count, total_spent, avg_order_check) "
             "VALUES ('phone:+79110001122', 'Иванов Иван (Проверено)', '+79110001122', 'B2C', 2023, 2023, 1, 1, 50000, 50000)"

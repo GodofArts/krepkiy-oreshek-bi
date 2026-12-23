@@ -46,7 +46,7 @@ SCHEMA_PROMPT = """Ты строгий дата-аналитик SQLite для �
 {"title": "Короткое название витрины", "sql": "SELECT ..."}
 
 Доступные витрины (используй ТОЛЬКО их точные имена и колонки):
-1) v_yearly_kpi (year, months_covered, is_partial_year, raw_non_empty_rows, subtotal_rows, exact_duplicate_rows, clean_items, orders_count, unique_clients, b2b_orders, b2c_orders, total_revenue, avg_order_check, avg_item_price, avg_lead_days, duplicate_revenue_excluded)
+1) v_yearly_kpi (year, months_covered, is_partial_year, raw_non_empty_rows, subtotal_rows, exact_duplicate_rows, clean_items, orders_count, unique_clients, b2b_orders, b2c_orders, total_revenue, avg_order_check, avg_item_price, avg_lead_days, duplicate_revenue_excluded, cash_revenue, direct_cashbox_revenue, cashless_revenue, data_scope, is_comparable_yoy, comparability_note)
 2) v_monthly_kpi (year, month, year_month, orders_count, unique_clients, items_count, total_revenue, avg_order_check, total_prepay, prepay_share_pct)
 3) v_prepayment_yearly (year, total_orders, orders_with_prepay, prepay_coverage_pct, total_revenue, revenue_with_prepay, total_prepay, avg_prepay_share_pct, prepay_of_all_revenue_pct, prepay_gt_order_anomalies)
 4) v_client_summary (client_type, unique_clients, repeat_clients, repeat_rate_pct, total_orders, total_revenue, avg_ltv, weighted_avg_order_check)
@@ -59,20 +59,23 @@ SCHEMA_PROMPT = """Ты строгий дата-аналитик SQLite для �
 11) v_product_locks (lock_brand, items_count, with_closer_cnt, closer_share_pct, total_revenue, avg_price)
 12) v_geography_districts (district, delivery_mode, items_count, share_pct, total_revenue, avg_price)
 13) v_geography_streets (street, district, items_count, unique_clients, total_revenue, avg_price)
-14) orders (order_id, source_year, order_date, ready_date, order_month, lead_time_days, contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct)
+14) v_entity_channel_kpi (year, payment_channel, channel_label, legal_entity, client_type, orders_count, items_count, unique_clients, gross_revenue, avg_order_check, total_prepay, est_tax_rate_pct, est_tax_rub, est_net_after_tax, usn_threshold_rub, usn_threshold_pct)
+15) v_payment_terms_summary (year, payment_channel, payment_terms, terms_label, payment_status, status_label, orders_count, items_count, total_revenue, total_prepay, share_of_year_revenue_pct)
+16) v_reserved_contracts (reserve_id, year, payment_channel, contract_num, source_file, excel_row, order_date, reserve_reason, reason_label, effective_status, status_label, is_manual_override, override_amount, override_prepay, legal_entity, payment_terms, note, updated_by, updated_at, linked_order_key)
+17) orders (order_id, source_year, order_date, ready_date, order_month, lead_time_days, contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct, payment_channel, legal_entity, payment_terms, payment_status, extra_notes, is_manual_override)
 
 Правила безопасности и стандартов аналитики:
 - Только один SELECT (без ';', без INSERT/UPDATE/DELETE, без clients и raw_rows).
-- При запросах по годам включай is_partial_year и months_covered (стандарт IBCS: неполный год нельзя сравнивать с полным напрямую).
+- При запросах по годам включай is_partial_year, months_covered, data_scope и is_comparable_yoy (стандарт IBCS и Semantic Layer: неполный год и годы с разным data_scope нельзя сравнивать напрямую — в 2024 добавился Безнал, а в 2021–2023 был только НАЛ).
 - Для среднего чека используй готовый weighted_avg_order_check или SUM/SUM (Яндекс ШАД).
 - Если нужен топ месяцев или лет, добавь ORDER BY и LIMIT."""
 
 ANALYTICS_GUARDRAILS = (
-    "АНАЛИТИЧЕСКИЕ СТАНДАРТЫ (IBCS · zlab-princeton · Яндекс ШАД · DATA_CONTEXT):\n"
+    "АНАЛИТИЧЕСКИЕ СТАНДАРТЫ (IBCS · zlab-princeton · Яндекс ШАД · Semantic Layer · DATA_CONTEXT):\n"
     "1) Начинай ответ с главного бизнес-вывода в первом предложении.\n"
-    "2) Никогда не сравнивай неполный год (is_partial_year = 1 или months_covered < 12) напрямую с полным годом — явно отмечай неполноту.\n"
+    "2) Никогда не сравнивай напрямую неполный год (is_partial_year = 1) или годы с разными data_scope (is_comparable_yoy = 0, например 2024 НАЛ+Безнал vs 2022 только НАЛ) — явно отмечай структурный разрыв и сравнивай НАЛ к НАЛ отдельно.\n"
     "3) Если prepay_coverage_pct < 50% (напр. 2015–2016) или b2b_orders = 0 после активных лет — прямо предупреди об этом пробеле в данных.\n"
-    "4) Средний чек — только взвешенный (не среднее от средних).\n"
+    "4) Средний чек — только взвешенный (не среднее от средних). По архивным долгам (payment_status = 'historical_closed') чётко различай историю работы в долг от открытой дебиторки.\n"
     "5) ПРАВИЛО АНТИ-ВРАНЬЯ: используй ТОЛЬКО точные числа из таблицы SQL (не округляй до миллионов, не пересчитывай в уме, не выдумывай чисел).\n"
     "6) Все суммы — в рублях (₽) с пробелами в тысячах (например 13 063 330 ₽), НИКОГДА не пиши знак $."
 )
@@ -280,6 +283,12 @@ def _call_ollama(messages: list[dict[str, str]], *, json_mode: bool, num_predict
 
 def fallback_sql(question: str) -> tuple[str, str]:
     q = question.lower()
+    if any(w in q for w in ("резерв", "пропуск", "пуст", "аннулир", "2687", "2726", "2649")):
+        return "Реестр зарезервированных договоров", "SELECT year, contract_num, reason_label, status_label, override_amount, note FROM v_reserved_contracts"
+    if any(w in q for w in ("долг", "рассрочк", "взаимозач", "бартер", "постоплат", "условия оплат")):
+        return "Условия оплаты (в долг / рассрочка / взаимозачёт)", "SELECT year, payment_channel, terms_label, status_label, orders_count, total_revenue, share_of_year_revenue_pct FROM v_payment_terms_summary"
+    if any(w in q for w in ("безнал", "нал", "ооо", "ип ", " ип", "налог", "ндс", "касс", "саш", "канал")):
+        return "Каналы оплаты и юрлица (ИП vs ООО)", "SELECT year, channel_label, legal_entity, client_type, orders_count, gross_revenue, est_tax_rate_pct, est_net_after_tax FROM v_entity_channel_kpi"
     if any(w in q for w in ("замок", "замк", "доводчик", "меттем", "апекс")):
         return "Популярные замки", "SELECT * FROM v_product_locks"
     if any(w in q for w in ("отделк", "лдсп", "мдф", "ral", "цвет")):
@@ -298,7 +307,7 @@ def fallback_sql(question: str) -> tuple[str, str]:
         return "Сверка сырых Excel и чистой БД", "SELECT * FROM v_reconciliation"
     if any(w in q for w in ("клиент", "b2b", "b2c", "повторн")):
         return "Клиентская аналитика B2C / B2B", "SELECT * FROM v_client_summary"
-    return "Годовая сводка KPI", "SELECT year, orders_count, unique_clients, total_revenue, avg_order_check, exact_duplicate_rows FROM v_yearly_kpi"
+    return "Годовая сводка KPI", "SELECT year, months_covered, is_partial_year, orders_count, unique_clients, total_revenue, cash_revenue, cashless_revenue, avg_order_check, data_scope, is_comparable_yoy FROM v_yearly_kpi"
 
 
 def _fallback_hypothesis(question: str, db_path: Path) -> dict[str, Any] | None:

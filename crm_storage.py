@@ -299,6 +299,33 @@ CREATE TABLE IF NOT EXISTS crm_ingest_row_hashes (
     source_file TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS crm_reserved_overrides (
+    override_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_year INTEGER NOT NULL,
+    payment_channel TEXT NOT NULL,
+    contract_num TEXT NOT NULL,
+    status TEXT NOT NULL,
+    order_date TEXT,
+    ready_date TEXT,
+    fio_raw TEXT DEFAULT '',
+    phone_raw TEXT DEFAULT '',
+    address_raw TEXT DEFAULT '',
+    door_thickness TEXT DEFAULT '',
+    door_size TEXT DEFAULT '',
+    ext_finish TEXT DEFAULT '',
+    int_finish TEXT DEFAULT '',
+    locks_config TEXT DEFAULT '',
+    amount_rub REAL DEFAULT 0,
+    prepay_rub REAL DEFAULT 0,
+    legal_entity TEXT DEFAULT 'ИП',
+    payment_terms TEXT DEFAULT 'unknown',
+    adjustment_reason TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT 'manager',
+    updated_at TEXT NOT NULL DEFAULT '',
+    linked_order_key TEXT DEFAULT '',
+    UNIQUE(source_year, payment_channel, contract_num)
+);
 """
 
 
@@ -615,3 +642,292 @@ def get_locked_fields(db_path: Path, entity_key: str) -> set[str]:
         return {str(r["field_name"]) for r in rows}
     finally:
         conn.close()
+
+
+def list_reserved_contracts(db_path: Path) -> list[dict[str, Any]]:
+    """Возвращает реестр зарезервированных/пропущенных договоров (без ПДн)."""
+    ensure_crm_schema(db_path)
+    conn = open_db(db_path, readonly=True)
+    try:
+        rows = conn.execute("SELECT * FROM v_reserved_contracts").fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def save_reserved_override(
+    db_path: Path,
+    payload: dict[str, Any],
+    *,
+    actor_role: str = "manager",
+) -> dict[str, Any]:
+    """
+    Adjustment Layer (dbt/Kimball): сохраняет ручное дозаполнение ('filled') или аннулирование ('voided')
+    зарезервированного договора в crm_reserved_overrides и синхронно обновляет SSOT (raw_rows/orders/clients).
+    """
+    import etl
+
+    ensure_crm_schema(db_path)
+    source_year = int(payload.get("year") or payload.get("source_year") or 0)
+    if not (2010 <= source_year <= 2035):
+        raise ValueError("Укажите корректный год договора (2010–2035).")
+    payment_channel = etl.clean_str(payload.get("payment_channel") or "cash") or "cash"
+    if payment_channel not in ("cash", "cash_direct_cashbox", "cashless", "legacy_mixed"):
+        raise ValueError(f"Недопустимый канал оплаты: {payment_channel}")
+    contract_num = etl.clean_str(payload.get("contract_num") or "")
+    if not contract_num:
+        raise ValueError("Укажите номер договора.")
+    status = etl.clean_str(payload.get("status") or "").lower()
+    if status not in ("filled", "voided"):
+        raise ValueError("Статус должен быть 'filled' (заполнено) или 'voided' (аннулировано).")
+
+    adjustment_reason = etl.clean_str(payload.get("adjustment_reason") or payload.get("note") or "")
+    if status == "voided" and not adjustment_reason:
+        adjustment_reason = "Бумажный бланк аннулирован / испорчен (подтверждено вручную)"
+    elif status == "filled" and not adjustment_reason:
+        adjustment_reason = "Ручное дозаполнение зарезервированного договора из бумажного бланка"
+
+    ord_date: str | None = None
+    rdy_date: str | None = None
+    amount_rub = 0.0
+    prepay_rub = 0.0
+    fio_raw = etl.clean_str(payload.get("fio") or payload.get("fio_raw") or "")
+    phone_raw = etl.clean_str(payload.get("phone") or payload.get("phone_raw") or "")
+    address_raw = etl.clean_str(payload.get("address") or payload.get("address_raw") or "")
+    thick_raw = etl.clean_str(payload.get("door_thickness") or "")
+    size_raw = etl.clean_str(payload.get("door_size") or "")
+    ext_raw = etl.clean_str(payload.get("ext_finish") or "")
+    int_raw = etl.clean_str(payload.get("int_finish") or "")
+    locks_raw = etl.clean_str(payload.get("locks_config") or "")
+    legal_entity = etl.clean_str(payload.get("legal_entity") or "ИП") or "ИП"
+    if legal_entity not in ("ИП", "ООО", "Не указано"):
+        legal_entity = "ИП"
+    payment_terms = etl.clean_str(payload.get("payment_terms") or "unknown") or "unknown"
+
+    if status == "filled":
+        ord_in = etl.clean_str(payload.get("order_date") or "")
+        if ord_in:
+            ord_date, _ = etl.parse_date(ord_in)
+            if not ord_date:
+                raise ValueError(f"Некорректная дата заказа: {ord_in}")
+        rdy_in = etl.clean_str(payload.get("ready_date") or "")
+        if rdy_in:
+            rdy_date, _ = etl.parse_date(rdy_in)
+            if not rdy_date:
+                raise ValueError(f"Некорректная дата готовности: {rdy_in}")
+        amt_val, amt_err = etl.parse_money(payload.get("amount"))
+        if amt_val is None or amt_err == "NON_NUMERIC_MONEY" or amt_val <= 0:
+            raise ValueError("Для заполненного договора укажите положительную сумму заказа.")
+        amount_rub = amt_val
+        prep_in = payload.get("prepay", 0)
+        if prep_in not in (None, ""):
+            prep_val, prep_err = etl.parse_money(prep_in)
+            if prep_val is None or prep_err == "NON_NUMERIC_MONEY" or prep_val < 0:
+                raise ValueError("Предоплата должна быть числом >= 0.")
+            prepay_rub = prep_val
+        if payment_terms == "unknown":
+            payment_terms = etl.detect_payment_terms(amount_rub, prepay_rub, "", adjustment_reason)
+
+    now_s = local_now_str()
+    contract_norm = etl.normalize_contract(contract_num)
+    linked_order_key = f"{source_year}|reserved:{payment_channel}:{contract_norm}" if status == "filled" else ""
+
+    conn = open_db(db_path, readonly=False)
+    try:
+        with conn:
+            cur = conn.cursor()
+            prev = cur.execute(
+                "SELECT linked_order_key FROM crm_reserved_overrides WHERE source_year = ? AND payment_channel = ? AND contract_num = ?",
+                (source_year, payment_channel, contract_num),
+            ).fetchone()
+            old_okey = str(prev["linked_order_key"] or "") if prev else ""
+
+            # Если раньше этот резерв уже был заполнен, удаляем его старую строку заказа и пересчитываем клиента
+            if old_okey:
+                old_ord = cur.execute(
+                    "SELECT client_id, total_amount, items_count FROM orders WHERE order_key = ?",
+                    (old_okey,),
+                ).fetchone()
+                cur.execute("DELETE FROM raw_rows WHERE order_key = ? AND source_file = 'reserved_override'", (old_okey,))
+                cur.execute("DELETE FROM orders WHERE order_key = ?", (old_okey,))
+                if old_ord:
+                    old_cid = int(old_ord["client_id"])
+                    rem = cur.execute(
+                        "SELECT COUNT(*) AS cnt, COALESCE(SUM(items_count),0) AS ic, COALESCE(SUM(total_amount),0) AS sp, MIN(source_year) AS fy, MAX(source_year) AS ly FROM orders WHERE client_id = ?",
+                        (old_cid,),
+                    ).fetchone()
+                    if int(rem["cnt"]) == 0:
+                        cur.execute("DELETE FROM clients WHERE client_id = ?", (old_cid,))
+                    else:
+                        sp = round(float(rem["sp"]), 2)
+                        cnt = int(rem["cnt"])
+                        cur.execute(
+                            "UPDATE clients SET orders_count=?, items_count=?, total_spent=?, avg_order_check=?, first_year=?, last_year=? WHERE client_id=?",
+                            (cnt, int(rem["ic"]), sp, round(sp / cnt, 2), int(rem["fy"]), int(rem["ly"]), old_cid),
+                        )
+
+            cur.execute(
+                """
+                INSERT INTO crm_reserved_overrides (
+                    source_year, payment_channel, contract_num, status,
+                    order_date, ready_date, fio_raw, phone_raw, address_raw,
+                    door_thickness, door_size, ext_finish, int_finish, locks_config,
+                    amount_rub, prepay_rub, legal_entity, payment_terms,
+                    adjustment_reason, updated_by, updated_at, linked_order_key
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(source_year, payment_channel, contract_num) DO UPDATE SET
+                    status=excluded.status,
+                    order_date=excluded.order_date,
+                    ready_date=excluded.ready_date,
+                    fio_raw=excluded.fio_raw,
+                    phone_raw=excluded.phone_raw,
+                    address_raw=excluded.address_raw,
+                    door_thickness=excluded.door_thickness,
+                    door_size=excluded.door_size,
+                    ext_finish=excluded.ext_finish,
+                    int_finish=excluded.int_finish,
+                    locks_config=excluded.locks_config,
+                    amount_rub=excluded.amount_rub,
+                    prepay_rub=excluded.prepay_rub,
+                    legal_entity=excluded.legal_entity,
+                    payment_terms=excluded.payment_terms,
+                    adjustment_reason=excluded.adjustment_reason,
+                    updated_by=excluded.updated_by,
+                    updated_at=excluded.updated_at,
+                    linked_order_key=excluded.linked_order_key
+                """,
+                (
+                    source_year, payment_channel, contract_num, status,
+                    ord_date, rdy_date, fio_raw, phone_raw, address_raw,
+                    thick_raw, size_raw, ext_raw, int_raw, locks_raw,
+                    amount_rub, prepay_rub, legal_entity, payment_terms,
+                    adjustment_reason, actor_role, now_s, linked_order_key,
+                ),
+            )
+            ov_id = int(
+                cur.execute(
+                    "SELECT override_id FROM crm_reserved_overrides WHERE source_year = ? AND payment_channel = ? AND contract_num = ?",
+                    (source_year, payment_channel, contract_num),
+                ).fetchone()[0]
+            )
+
+            if status == "filled":
+                fio_norm = fio_raw.lower()
+                phone_norm, phone_kind, _ = etl.normalize_phone(phone_raw)
+                client_type = etl.detect_client_type(contract_norm, fio_raw, base_channel=payment_channel)
+                door_series, is_fire, has_thermo = etl.normalize_door_series(thick_raw)
+                ext_g = etl.normalize_finish_group(ext_raw, is_internal=False)
+                int_g = etl.normalize_finish_group(int_raw, is_internal=True)
+                lock_b, has_closer = etl.normalize_lock_brand(locks_raw)
+                deliv, street, district = etl.normalize_street_and_delivery(address_raw)
+                ord_month = int(ord_date[5:7]) if ord_date and len(ord_date) >= 7 else None
+                lead_days = (
+                    (datetime.fromisoformat(rdy_date).date() - datetime.fromisoformat(ord_date).date()).days
+                    if (ord_date and rdy_date)
+                    else None
+                )
+                prepay_share = round(100.0 * prepay_rub / amount_rub, 1) if amount_rub > 0 and prepay_rub > 0 else None
+                p_status = etl.detect_payment_status(source_year, payment_terms, amount_rub, prepay_rub, "reserved_override")
+
+                if phone_norm and phone_kind in ("mobile", "city_cherepovets"):
+                    client_key = f"phone:{phone_norm}"
+                elif fio_norm:
+                    client_key = f"fio:{fio_norm}"
+                else:
+                    client_key = f"reserved:{source_year}:{contract_norm}"
+
+                existing_client = cur.execute(
+                    "SELECT client_id, first_year, last_year, orders_count, items_count, total_spent, client_type FROM clients WHERE client_key = ?",
+                    (client_key,),
+                ).fetchone()
+                if existing_client:
+                    cid = int(existing_client["client_id"])
+                    new_oc = int(existing_client["orders_count"]) + 1
+                    new_ic = int(existing_client["items_count"]) + 1
+                    new_sp = round(float(existing_client["total_spent"]) + amount_rub, 2)
+                    new_ct = "B2B" if "B2B" in (str(existing_client["client_type"]), client_type) else "B2C"
+                    cur.execute(
+                        "UPDATE clients SET first_year=?, last_year=?, orders_count=?, items_count=?, total_spent=?, avg_order_check=?, client_type=? WHERE client_id=?",
+                        (
+                            min(int(existing_client["first_year"]), source_year),
+                            max(int(existing_client["last_year"]), source_year),
+                            new_oc, new_ic, new_sp, round(new_sp / new_oc, 2), new_ct, cid,
+                        ),
+                    )
+                    client_id = cid
+                else:
+                    cur.execute(
+                        "INSERT INTO clients (client_key, display_name, phone_norm, client_type, first_year, last_year, orders_count, items_count, total_spent, avg_order_check) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (client_key, fio_raw or f"Договор {contract_num}", phone_norm, client_type, source_year, source_year, 1, 1, amount_rub, amount_rub),
+                    )
+                    client_id = int(cur.lastrowid)
+
+                cur.execute(
+                    """
+                    INSERT INTO raw_rows (
+                        source_year, source_file, excel_row, row_type, is_exact_duplicate, duplicate_of_row,
+                        order_date, ready_date, order_month, contract_raw, contract_norm,
+                        fio_raw, fio_norm, client_type, address_raw, door_thickness,
+                        phone_raw, phone_norm, phone_kind, door_size, door_price,
+                        ext_finish, int_finish, locks_config,
+                        door_series, is_fireproof, has_thermo,
+                        ext_finish_group, int_finish_group,
+                        lock_brand, has_closer,
+                        delivery_mode, street_norm, district,
+                        amount_rub, prepay_rub, amount_formula, client_key, order_key,
+                        payment_channel, legal_entity, payment_terms, payment_status, prepay_raw, extra_notes
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        source_year, "reserved_override", ov_id, "order_item", 0, None,
+                        ord_date, rdy_date, ord_month, contract_num, contract_norm,
+                        fio_raw, fio_norm, client_type, address_raw, thick_raw,
+                        phone_raw, phone_norm, phone_kind, size_raw or None, None,
+                        ext_raw, int_raw, locks_raw,
+                        door_series, is_fire, has_thermo,
+                        ext_g, int_g,
+                        lock_b, has_closer,
+                        deliv, street, district,
+                        amount_rub, prepay_rub, None, client_key, linked_order_key,
+                        payment_channel, legal_entity, payment_terms, p_status,
+                        str(prepay_rub) if prepay_rub else "", adjustment_reason,
+                    ),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO orders (
+                        order_key, source_year, order_date, ready_date, order_month, lead_time_days,
+                        contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct,
+                        payment_channel, legal_entity, payment_terms, payment_status, extra_notes, is_manual_override
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        linked_order_key, source_year, ord_date, rdy_date, ord_month, lead_days,
+                        contract_norm, client_id, client_type, 1, amount_rub, prepay_rub, prepay_share,
+                        payment_channel, legal_entity, payment_terms, p_status, adjustment_reason, 1,
+                    ),
+                )
+    finally:
+        conn.close()
+
+    log_audit(
+        db_path,
+        actor_role=actor_role,
+        specialist="crm_manager",
+        action=f"reserved_contract_{status}",
+        target=f"{source_year}/{payment_channel}/{contract_num}",
+        status="ok",
+        evidence_summary=f"Договор №{contract_num} ({source_year}) -> {status} · {amount_rub} ₽ · {adjustment_reason[:120]}",
+    )
+    return {
+        "ok": True,
+        "year": source_year,
+        "payment_channel": payment_channel,
+        "contract_num": contract_num,
+        "status": status,
+        "amount_rub": amount_rub,
+        "linked_order_key": linked_order_key,
+        "updated_at": now_s,
+    }

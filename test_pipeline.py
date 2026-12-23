@@ -502,5 +502,165 @@ def test_share_readonly_mode_auth_blocks_crm_and_allows_sql_agent(
         server.server_close()
 
 
+def test_2024_channels_swapped_headers_sasha_cashbox_and_reserved_layer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Проверяет все 6 ловушек 2024 года + Adjustment Layer (reserved_contracts переживают пересборку ETL)."""
+    import crm_storage
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    src_dir = tmp_path / "excels_2024"
+    src_dir.mkdir()
+
+    # 1) Архивный 2022 (только НАЛ -> cash_only_suspected)
+    wb22 = Workbook()
+    ws22 = wb22.active
+    ws22.append([
+        "Дата заказа", "Дата готовности", "№ договора", "Ф.И.О. заказчика", "Адрес установки",
+        "Толщина двери", "№ контактного телефона", "Размер двери", "Наружная оттделка",
+        "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл",
+    ])
+    for m in range(1, 13):
+        ws22.append([datetime(2022, m, 10), datetime(2022, m, 25), 2300 + m, f"Клиент {m}", "ул. Ленина 1", "д=80", f"892100000{m:02d}", "960*2050", "RAL 8017", "МДФ", "Кале", 50000, 25000])
+    wb22.save(src_dir / "clients_2022.xlsx")
+
+    # 2) 2024 НАЛ (пустой резерв 2687, затёртый формулой 2649, пропуск 2686, сдвинутый «Сашин заказ» 2684, рассрочка/взаимозачёт)
+    wb_cash = Workbook()
+    ws_c = wb_cash.active
+    ws_c.append([
+        "Дата Заказа", "Дата готовности", "№ договора", "Ф.И.О. заказчика", "Адрес установки",
+        "Толщина двери", "№ контактного телефона", "Размер двери", "Наружная оттделка",
+        "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл",
+    ])
+    for m in range(1, 13):
+        ws_c.append([datetime(2024, m, 5), datetime(2024, m, 20), 2680 + m if m <= 3 else 2685 + m, f"Розница {m}", "пр. Победы 10", "д=80", f"892111100{m:02d}", "960*2050", "RAL 8019", "МДФ", "Меттем", 40000, 20000])
+    # Сашин заказ №2684: сумма и предоплата сдвинуты в колонки 14-15, заметка в 16
+    ws_c.append([datetime(2024, 7, 29), datetime(2024, 9, 3), 2684, "Клиент Саши", "ул. Раахе 5", "д=80", "89212223344", "860*2040", "RAL 8019", "МДФ", "Кале", None, None, 59000, 30000, "Это Сашин Заказ"])
+    # Зарезервированная пустая строка (№2687)
+    ws_c.append([datetime(2024, 8, 2), None, 2687, None, None, None, None, None, None, None, None, None, None])
+    # Договор 2685 с затёртой формулой =SUM поверх цены
+    ws_c.append([datetime(2024, 4, 27), datetime(2024, 5, 30), 2685, "Затёртый Клиент", "ул. Ленина 2", "д=80", None, None, None, None, None, "=SUM(L2:L5)", None])
+    # Взаимозачёт и рассрочка
+    ws_c.append([datetime(2024, 9, 10), datetime(2024, 10, 15), "б/д", "Клиент Рассрочка", "без уст", "д=40", "89213334455", "850*1950", "RAL 8019", "RAL 8019", "Кале", 25750, 15000, 10750, "рассрочка"])
+    ws_c.append([datetime(2024, 9, 12), datetime(2024, 10, 16), "б/д", "Клиент Бартер", "без уст", "д=60", "89214445566", "900*2000", "RAL 7024", "RAL 7004", "Кале", 74150, "взаимочет+ 10000"])
+    wb_cash.save(src_dir / "clients_cash_2024.xlsx")
+
+    # 3) 2024 БЕЗНАЛ: ПЕРЕСТАВЛЕНЫ колонки 7 ('Размеры') и 8 ('№ контактного телефона'), ИП vs ООО, 2 одинаковые двери, строка-продолжение, ручной итог без формулы, долг
+    wb_cl = Workbook()
+    ws_cl = wb_cl.active
+    ws_cl.append([
+        "Дата заказа", "Дата готовности", "№ счета", "Ф.И.О. заказчика", "Адрес установки",
+        "Толщина двери", "Размеры", "№ контактного телефона", "Наружная отделка",
+        "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл",
+    ])
+    # Счёт ИП: 2 идентичные противопожарные двери (НЕ дубли!) + предоплата = 100%
+    ws_cl.append([datetime(2024, 5, 16), datetime(2024, 6, 16), "22 от ИП", "ООО ПожарСтрой", "без уст", "д=60", "950*2040 пр.", "89215556677", "RAL 7040 прот", "RAL 7040", "противопожарный замок", 33100, None])
+    ws_cl.append([datetime(2024, 5, 16), datetime(2024, 6, 16), "22 от ИП", "ООО ПожарСтрой", "без уст", "д=60", "950*2040 пр.", "89215556677", "RAL 7040 прот", "RAL 7040", "противопожарный замок", 33100, None])
+    # Счёт ООО + строка-продолжение без ФИО (2-я дверь 36 000 ₽)
+    ws_cl.append([datetime(2024, 9, 24), datetime(2024, 11, 10), "83 от ООО", "ООО Металл", "без уст", "д=60", "1000*2100", "89216667788", "RAL 8017", "RAL 8017", "Меттем", 95000, 131000])
+    ws_cl.append([None, None, None, None, None, "д=60", None, None, "RAL 7040 прот", "RAL 7040", "противопожарный замок", 36000, None])
+    # Ручной итог без формулы (должен отсекаться!)
+    ws_cl.append([None, None, None, None, None, None, None, None, None, None, None, 197200, None])
+    # Работа в долг (архив 2024 -> historical_closed) + произведение в предоплате
+    ws_cl.append([datetime(2024, 9, 30), datetime(2024, 11, 8), "48 от ИП", "ООО Должник", "без уст", "д=40", "960*2080", "89217778899", "RAL 7040", "RAL 7040", "Меттем", 100000, "долг"])
+    ws_cl.append([datetime(2024, 10, 1), datetime(2024, 11, 1), "160 от ООО", "ООО Партия", "без уст", "д=40", "960*2080", "89218889900", "RAL 7040", "RAL 7040", "Меттем", 156650, "31330*5"])
+    wb_cl.save(src_dir / "clients_cashless_2024.xlsx")
+
+    db_path = tmp_path / "test_2024.db"
+    stats = etl.run_etl(src_dir, db_path)
+    assert stats["reconciliation_variance"] == 0.0
+
+    ov = dashboard.get_overview_payload(db_path)
+    y2024 = [r for r in ov["yearly"] if r["year"] == 2024][0]
+    assert y2024["data_scope"] == "cash_and_cashless"
+    assert y2024["is_comparable_yoy"] == 0
+    # НАЛ = 12*40000 + 59000 (Сашин) + 25750 + 74150 = 638900
+    assert y2024["cash_revenue"] == 638900.0
+    assert y2024["direct_cashbox_revenue"] == 59000.0
+    # БЕЗНАЛ = 33100*2 + (95000 + 36000) + 100000 + 156650 = 453850 (ручной итог 197200 исключён!)
+    assert y2024["cashless_revenue"] == 453850.0
+    assert y2024["total_revenue"] == 1092750.0
+
+    # Проверка честного сравнения НАЛ 2024 vs НАЛ 2022 в insights (структурный разрыв не искажает YoY!)
+    comp = ov["insights"]["comparable_yoy"]
+    assert comp["is_structural_break"] is True
+    assert comp["label"] == "НАЛ 2024 vs НАЛ 2022"
+    assert comp["current_revenue"] == 638900.0
+    assert comp["prev_revenue"] == 600000.0
+
+    # Проверка перестановки колонок: телефон клиента из Безнала распознан корректно
+    found_b2b = dashboard.search_clients("6677", db_path=db_path)
+    assert any(r["phone_norm"] == "+79215556677" and r["door_size"] == "950*2040 пр." for r in found_b2b)
+
+    # Проверка условий оплаты и архивного статуса (2024 -> historical_closed)
+    pt = ov["payment_terms"]
+    debt_row = [r for r in pt if r["year"] == 2024 and r["payment_terms"] == "postpay_debt"][0]
+    assert debt_row["total_revenue"] == 100000.0
+    assert debt_row["payment_status"] == "historical_closed"
+    assert any(r["payment_terms"] == "installment" and r["total_revenue"] == 25750.0 for r in pt)
+    assert any(r["payment_terms"] == "barter" and r["total_revenue"] == 74150.0 for r in pt)
+
+    # Проверка реестра резервов (2687 blank, 2685 needs_amount, 2686 gap)
+    res_list = ov["reserved_contracts"]
+    by_num = {r["contract_num"]: r for r in res_list if r["year"] == 2024}
+    assert by_num["2687"]["reserve_reason"] == "reserved_blank"
+    assert by_num["2685"]["reserve_reason"] == "needs_amount"
+    assert by_num["2686"]["reserve_reason"] == "missing_gap"
+
+    # Проверка Adjustment Layer + HTTP API /api/reserved & /api/reserved/resolve + выживание после пересборки ETL!
+    monkeypatch.setattr(dashboard, "DB_PATH", db_path)
+    monkeypatch.setattr(dashboard, "SHARE_READONLY", False)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.DashboardHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(f"{base}/api/reserved", timeout=5) as resp:
+            r_data = json.loads(resp.read().decode("utf-8"))
+            assert r_data["ok"] and r_data["count"] >= 3
+
+        # Заполняем 2687 вручную на 45 000 ₽ и аннулируем пропуск 2686
+        for payload in (
+            {
+                "year": 2024, "payment_channel": "cash", "contract_num": "2687", "status": "filled",
+                "order_date": "2024-08-02", "fio": "Бумажный Клиент", "amount": 45000, "prepay": 20000,
+                "adjustment_reason": "Внесено с бумажного договора №2687",
+            },
+            {
+                "year": 2024, "payment_channel": "cash", "contract_num": "2686", "status": "voided",
+                "adjustment_reason": "Бланк испорчен",
+            },
+        ):
+            req = urllib.request.Request(
+                f"{base}/api/reserved/resolve",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                assert resp.status == 200 and body["ok"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    ov_after = dashboard.get_overview_payload(db_path)
+    y24_after = [r for r in ov_after["yearly"] if r["year"] == 2024][0]
+    assert y24_after["total_revenue"] == 1092750.0 + 45000.0
+
+    # Пересобираем ETL с нуля -> ручные правки 2687 (filled) и 2686 (voided) ОБЯЗАНЫ сохраниться!
+    etl.run_etl(src_dir, db_path)
+    ov_rebuilt = dashboard.get_overview_payload(db_path)
+    y24_rebuilt = [r for r in ov_rebuilt["yearly"] if r["year"] == 2024][0]
+    assert y24_rebuilt["total_revenue"] == 1092750.0 + 45000.0
+    by_num_rebuilt = {r["contract_num"]: r for r in ov_rebuilt["reserved_contracts"] if r["year"] == 2024}
+    assert by_num_rebuilt["2687"]["effective_status"] == "filled"
+    assert by_num_rebuilt["2687"]["is_manual_override"] == 1
+    assert by_num_rebuilt["2686"]["effective_status"] == "voided"
+
+
+
 
 
