@@ -41,7 +41,7 @@ HEADER_MATCHERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("order_date", ("дата заказа",)),
     ("ready_date", ("дата готовности",)),
     ("contract", ("договор", "счет", "счёт")),
-    ("fio", ("ф.и.о", "фио", "заказчик", "клиент")),
+    ("fio", ("ф.и.о", "фио", "заказчик", "клиент", "предприят", "организац", "наименован")),
     ("address", ("адрес",)),
     ("door_thickness", ("толщин",)),
     ("phone", ("телефон", "контактн")),
@@ -51,6 +51,7 @@ HEADER_MATCHERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("locks", ("замк",)),
     ("amount", ("сумма заказа", "сумма")),
     ("prepay", ("предопл",)),
+    ("balance", ("остаток",)),
 )
 
 B2B_KEYWORDS = (
@@ -380,13 +381,13 @@ def detect_legal_entity(contract_raw: str, base_channel: str) -> str:
     """Определяет НАШЕ юрлицо (ИП vs ООО) строго по колонке договора/счёта и каналу файла."""
     low = clean_str(contract_raw).lower()
     if base_channel == "cashless":
-        if re.search(r"(?:^|[^а-яa-z])ип(?:$|[^а-яa-z])", low) or "от ип" in low or low.endswith("ип"):
+        if re.search(r"(?:^|[^а-яa-z])ип(?:$|[^а-яa-z])", low) or "от ип" in low or low.endswith("ип") or "белояров" in low:
             return "ИП"
-        if "ооо" in low:
+        if "ооо" in low or "гордсавер" in low or "белта" in low:
             return "ООО"
         return "Не указано"
     if base_channel == "cash":
-        if "ооо" in low:
+        if "ооо" in low or "гордсавер" in low or "белта" in low:
             return "ООО"
         return "ИП"
     return "Не указано"
@@ -413,6 +414,45 @@ def detect_payment_terms(
     return "unknown"
 
 
+def parse_money_with_qty(val: Any) -> tuple[float | None, int, str | None]:
+    """Возвращает (сумма | None, количество_единиц, dq_flag | None), распознавая 'цена*кол-во' (напр. 52120*13)."""
+    if val is None or clean_str(val) == "":
+        return None, 1, None
+    if isinstance(val, (int, float)):
+        v, fl = parse_money(val)
+        return v, 1, fl
+    text = clean_str(val).replace(" ", "").replace(",", ".")
+    m_mul = re.fullmatch(r"(\d+(?:\.\d+)?)\*(\d+(?:\.\d+)?)", text)
+    if m_mul:
+        a, b = float(m_mul.group(1)), float(m_mul.group(2))
+        total = round(a * b, 2)
+        if b.is_integer() and 2 <= int(b) <= 200 and a >= 500:
+            qty = int(b)
+        elif a.is_integer() and 2 <= int(a) <= 200 and b >= 500:
+            qty = int(a)
+        else:
+            qty = 1
+        return total, qty, "FORMULA_TEXT_MONEY"
+    v, fl = parse_money(val)
+    return v, 1, fl
+
+
+def detect_legal_entity_name(contract_raw: str, legal_entity: str, year: int) -> str:
+    """Определяет конкретное наше юрлицо (ООО БелТа / ООО ГордСавер / ИП Белоярова Т.Ю.) для истории группы."""
+    low = clean_str(contract_raw).lower()
+    if "гордсавер" in low:
+        return "ООО ГордСавер"
+    if "белта" in low:
+        return "ООО БелТа"
+    if "белояров" in low:
+        return "ИП Белоярова Т.Ю."
+    if legal_entity == "ООО":
+        return "ООО БелТа (до 2025)" if year < 2025 else "ООО ГордСавер / ООО"
+    if legal_entity == "ИП":
+        return "ИП Белоярова Т.Ю."
+    return "Не указано"
+
+
 def detect_payment_status(
     source_year: int,
     payment_terms: str,
@@ -420,8 +460,8 @@ def detect_payment_status(
     total_prepay: float,
     source_file: str = "",
 ) -> str:
-    """Разделяет архивные закрытые сделки (<= 2024) и текущие открытые статусы оплаты."""
-    if source_year <= 2024 and source_file != "manual_crm":
+    """Разделяет архивные закрытые сделки (<= 2025) и текущие открытые статусы оплаты (2026+ / ручные CRM)."""
+    if source_year <= 2025 and source_file != "manual_crm":
         return "historical_closed"
     if payment_terms == "postpay_debt":
         return "open_debt"
@@ -478,8 +518,8 @@ def load_tax_reference(profile_path: Path = PROFILE_PATH) -> dict[str, Any]:
     defaults = {
         "ip_rate_pct": 5.0,
         "ooo_rate_pct": 22.0,
-        "usn_vat_threshold_rub": 60_000_000.0,
-        "note": "Справочная налоговая оценка (ИП ~5%, ООО ~22%).",
+        "usn_vat_threshold_rub": 20_000_000.0,
+        "note": "Справочная налоговая оценка РФ (ИП ~5%, ООО ~22%, порог НДС на УСН 20 млн ₽).",
     }
     if not profile_path.is_file():
         return defaults
@@ -611,10 +651,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
             order_key TEXT,
             payment_channel TEXT NOT NULL DEFAULT 'legacy_mixed',
             legal_entity TEXT NOT NULL DEFAULT 'Не указано',
+            legal_entity_name TEXT NOT NULL DEFAULT 'Не указано',
             payment_terms TEXT NOT NULL DEFAULT 'unknown',
             payment_status TEXT NOT NULL DEFAULT 'historical_closed',
             prepay_raw TEXT DEFAULT '',
-            extra_notes TEXT DEFAULT ''
+            extra_notes TEXT DEFAULT '',
+            item_qty INTEGER NOT NULL DEFAULT 1
         );
 
         CREATE TABLE clients (
@@ -648,10 +690,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
             prepay_share_pct REAL,
             payment_channel TEXT NOT NULL DEFAULT 'legacy_mixed',
             legal_entity TEXT NOT NULL DEFAULT 'Не указано',
+            legal_entity_name TEXT NOT NULL DEFAULT 'Не указано',
             payment_terms TEXT NOT NULL DEFAULT 'unknown',
             payment_status TEXT NOT NULL DEFAULT 'historical_closed',
             extra_notes TEXT DEFAULT '',
-            is_manual_override INTEGER NOT NULL DEFAULT 0
+            is_manual_override INTEGER NOT NULL DEFAULT 0,
+            units_count INTEGER NOT NULL DEFAULT 1
         );
 
         CREATE TABLE dq_issues (
@@ -794,18 +838,23 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             int_finish_group = normalize_finish_group(int_raw, is_internal=True)
             lock_brand, has_closer = normalize_lock_brand(locks_raw)
             delivery_mode, street_norm, district = normalize_street_and_delivery(addr_raw)
-            amount_rub, amt_flag = parse_money(amt_v)
+            amount_rub, item_qty, amt_flag = parse_money_with_qty(amt_v)
             prepay_rub, prep_flag = parse_money(prep_v)
             prepay_raw = clean_str(prep_v)
 
             has_identity = any((ord_date, contract_norm, fio_norm, addr_raw, phone_raw))
             has_door_spec = any((thick_raw, door_size, ext_raw, int_raw, locks_raw))
             is_formula_subtotal = bool(amt_formula and ("SUM" in amt_formula.upper() or "СУММ" in amt_formula.upper()))
+            is_qty_expr = amt_flag == "FORMULA_TEXT_MONEY"
 
             # Первичная классификация строки
             is_continuation = False
             if is_formula_subtotal:
                 row_type = "subtotal"
+            elif not has_identity and not has_door_spec and is_qty_expr:
+                # Выражения вида "42360*2" — это продолжение заказа (цена*кол-во), никогда не месячный итог!
+                row_type = "order_item"
+                is_continuation = True
             elif not has_identity and not has_door_spec and amount_rub is not None:
                 row_type = "subtotal"
             elif not has_identity and not has_door_spec and amount_rub is None:
@@ -895,6 +944,7 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     "street_norm": street_norm,
                     "district": district,
                     "amount_rub": amount_rub,
+                    "item_qty": item_qty,
                     "amt_flag": amt_flag,
                     "prepay_rub": prepay_rub,
                     "prep_flag": prep_flag,
@@ -903,26 +953,60 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                 }
             )
 
-        # Проход 2: привязка строк-продолжений (без даты/договора/ФИО, но со спецификацией двери) к соседнему заказу
+        # Проход 2: каскадная привязка строк-продолжений (и строк без даты/договора того же клиента впритык) строго внутри непрерывного блока
         for i, pr in enumerate(parsed_rows):
-            if not pr["is_continuation"]:
-                continue
             prev_row = parsed_rows[i - 1] if i > 0 else None
             next_row = parsed_rows[i + 1] if i + 1 < len(parsed_rows) else None
+            prev_contiguous = prev_row is not None and (pr["excel_row"] - prev_row["excel_row"] == 1)
 
-            # Если прямо перед строкой был итог/пробел, а сразу после неё — заказ без суммы с похожей отделкой/замками (напр. R108 -> R109 '114 от ООО')
+            # Случай А: строка того же клиента впритык без даты и без договора (напр. 2025 НАЛ дог. 2767 R46-R48, Безнал R7-R8)
+            if (
+                not pr["is_continuation"]
+                and pr["row_type"] == "order_item"
+                and pr["ord_date"] is None
+                and not pr["contract_norm"]
+                and prev_contiguous
+                and prev_row["row_type"] == "order_item"
+                and (
+                    (pr["fio_norm"] and prev_row["fio_norm"] == pr["fio_norm"])
+                    or (base_channel == "cashless" and not pr["fio_norm"])
+                )
+            ):
+                pr["ord_date"] = prev_row["ord_date"]
+                pr["rdy_date"] = pr["rdy_date"] or prev_row["rdy_date"]
+                pr["contract_raw"] = prev_row["contract_raw"]
+                pr["contract_norm"] = prev_row["contract_norm"]
+                pr["fio_raw"] = pr["fio_raw"] or prev_row["fio_raw"]
+                pr["fio_norm"] = pr["fio_norm"] or prev_row["fio_norm"]
+                pr["phone_raw"] = pr["phone_raw"] or prev_row["phone_raw"]
+                pr["phone_norm"] = pr["phone_norm"] or prev_row["phone_norm"]
+                pr["phone_kind"] = prev_row["phone_kind"] if not pr["phone_norm"] else pr["phone_kind"]
+                issues_to_insert.append(
+                    (
+                        year, xlsx.name, pr["excel_row"], None,
+                        "CONTINUATION_ROW_LINKED", "info",
+                        f"Доп. строка клиента привязана к договору/счёту '{prev_row['contract_raw'] or prev_row['excel_row']}' (стр. {prev_row['excel_row']})",
+                    )
+                )
+                continue
+
+            if not pr["is_continuation"]:
+                continue
+
+            # Случай Б: чистая строка-продолжение (без даты/договора/ФИО)
             target: dict[str, Any] | None = None
             if (
-                (prev_row is None or prev_row["row_type"] != "order_item")
+                (prev_row is None or prev_row["row_type"] != "order_item" or not prev_contiguous)
                 and next_row is not None
                 and next_row["row_type"] == "order_item"
                 and not next_row["is_continuation"]
                 and next_row["amount_rub"] is None
+                and (next_row["excel_row"] - pr["excel_row"] == 1)
             ):
                 target = next_row
-            elif prev_row is not None and prev_row["row_type"] == "order_item":
+            elif prev_row is not None and prev_row["row_type"] == "order_item" and (prev_contiguous or base_channel == "legacy_mixed"):
                 target = prev_row
-            elif next_row is not None and next_row["row_type"] == "order_item":
+            elif next_row is not None and next_row["row_type"] == "order_item" and (next_row["excel_row"] - pr["excel_row"] == 1):
                 target = next_row
 
             if target is not None:
@@ -978,6 +1062,8 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             else:
                 payment_channel = base_channel
             legal_entity = detect_legal_entity(contract_raw, base_channel)
+            legal_entity_name = detect_legal_entity_name(contract_raw, legal_entity, year)
+            item_qty = int(pr.get("item_qty") or 1)
 
             if row_type == "subtotal":
                 if pr["is_formula_subtotal"] and pr["has_identity"] and contract_norm and contract_norm not in NO_CONTRACT_MARKERS:
@@ -1031,17 +1117,17 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                 if contract_norm.isdigit():
                     numeric_contracts_by_year_channel[(year, base_channel)].add(int(contract_norm))
 
-            # Наследование даты заказа для многострочных безналичных счетов без повторения даты
+            # Наследование даты заказа для многострочных договоров/счетов без повторения даты (в НАЛ и БЕЗНАЛ)
             if row_type == "order_item":
                 if ord_date and contract_norm and contract_norm not in NO_CONTRACT_MARKERS:
                     contract_date_cache.setdefault(contract_norm, ord_date)
-                elif ord_date is None and base_channel == "cashless" and contract_norm in contract_date_cache:
+                elif ord_date is None and base_channel in ("cash", "cashless") and contract_norm in contract_date_cache:
                     ord_date = contract_date_cache[contract_norm]
                     issues_to_insert.append(
                         (
                             year, xlsx.name, excel_row, None,
                             "INHERITED_ORDER_DATE", "info",
-                            f"Дата заказа {ord_date} унаследована от счёта '{contract_raw}'",
+                            f"Дата заказа {ord_date} унаследована от договора/счёта '{contract_raw}'",
                         )
                     )
 
@@ -1082,6 +1168,14 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                 if amount_rub is None:
                     code = pr["amt_flag"] or "MISSING_AMOUNT"
                     issues_to_insert.append((year, xlsx.name, excel_row, None, code, "warning", f"Нет числовой суммы заказа: {clean_str(pr['amt_v'])}"))
+                if pr["amt_flag"] == "FORMULA_TEXT_MONEY":
+                    issues_to_insert.append(
+                        (
+                            year, xlsx.name, excel_row, None,
+                            "MULTI_QTY_LINE", "info",
+                            f"Выражение '{clean_str(pr['amt_v'])}' -> {amount_rub} ₽ ({item_qty} шт.) — проверить на опечатку менеджера",
+                        )
+                    )
                 if pr["prep_flag"] == "NON_NUMERIC_MONEY":
                     issues_to_insert.append((year, xlsx.name, excel_row, None, "NON_NUMERIC_PREPAY", "info", f"Нечисловая предоплата: {prepay_raw}"))
                 elif pr["prep_flag"] == "FORMULA_TEXT_MONEY":
@@ -1093,7 +1187,7 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     numeric_contracts_by_year_channel[(year, base_channel)].add(int(contract_norm))
 
                 # Умная проверка дублей:
-                # В B2B-безнале одинаковые строки одного счёта без повторения предоплаты — это несколько одинаковых дверей (доказано по счёту '80 от ИП').
+                # В B2B-безнале одинаковые строки одного счёта — это несколько одинаковых дверей (доказано по '80 от ИП' в 2024 и '49040*4=196160' в 2025).
                 sig = (
                     ord_date or "", contract_norm, fio_norm, addr_raw.lower(),
                     thick_raw.lower(), phone_norm or "", clean_str(pr["col_h_v"]).lower(),
@@ -1101,12 +1195,12 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     amount_rub, prepay_rub,
                 )
                 if sig in seen_sigs:
-                    if base_channel == "cashless" and contract_norm and prepay_rub is None:
+                    if base_channel == "cashless":
                         issues_to_insert.append(
                             (
                                 year, xlsx.name, excel_row, None,
                                 "MULTI_DOOR_IDENTICAL_LINE", "info",
-                                f"Одинаковая позиция двери в счёте '{contract_raw}' (сохранена, сумма {amount_rub})",
+                                f"Одинаковая позиция двери в безналичном счёте '{contract_raw or excel_row}' (сохранена, сумма {amount_rub})",
                             )
                         )
                     else:
@@ -1161,6 +1255,8 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                             "extra_notes": extra_notes,
                             "payment_channel": payment_channel,
                             "legal_entity": legal_entity,
+                            "legal_entity_name": legal_entity_name,
+                            "item_qty": item_qty,
                             "client_key": client_key,
                             "order_key": order_key,
                             "is_manual_override": 0,
@@ -1180,8 +1276,8 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                     pr["delivery_mode"], pr["street_norm"], pr["district"],
                     amount_rub, prepay_rub,
                     pr["amt_formula"], client_key, order_key,
-                    payment_channel, legal_entity, row_terms, row_status,
-                    prepay_raw, extra_notes,
+                    payment_channel, legal_entity, legal_entity_name, row_terms, row_status,
+                    prepay_raw, extra_notes, item_qty,
                 )
             )
 
@@ -1276,6 +1372,8 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                 "extra_notes": ov_notes,
                 "payment_channel": ov_channel,
                 "legal_entity": ov_entity,
+                "legal_entity_name": detect_legal_entity_name(ov_contract_raw, ov_entity, ov_year),
+                "item_qty": 1,
                 "client_key": ov_ckey,
                 "order_key": ov_okey,
                 "is_manual_override": 1,
@@ -1295,8 +1393,8 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
                 ov_deliv, ov_street, ov_dist,
                 ov_amt, ov_prep,
                 None, ov_ckey, ov_okey,
-                ov_channel, ov_entity, ov_terms, ov_status,
-                str(ov_prep) if ov_prep else "", ov_notes,
+                ov_channel, ov_entity, detect_legal_entity_name(ov_contract_raw, ov_entity, ov_year), ov_terms, ov_status,
+                str(ov_prep) if ov_prep else "", ov_notes, 1,
             )
         )
 
@@ -1339,6 +1437,18 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
         p_channel = "cash_direct_cashbox" if "cash_direct_cashbox" in channels else channels[0]
         entities = [x["legal_entity"] for x in items if x["legal_entity"] != "Не указано"]
         l_entity = entities[0] if entities else "Не указано"
+        entity_names = [x.get("legal_entity_name", "Не указано") for x in items if x.get("legal_entity_name", "Не указано") != "Не указано"]
+        l_entity_name = entity_names[0] if entity_names else "Не указано"
+
+        # Умный подсчёт штук (units_count): если в заказе есть строка с множителем (напр. 86200*12),
+        # дочерние строки-спецификации без суммы под ней не добавляют лишние штуки, чтобы не было двойного счёта.
+        has_multi_qty = any(int(x.get("item_qty") or 1) > 1 for x in items)
+        if has_multi_qty:
+            units_cnt = sum(int(x.get("item_qty") or 1) for x in items if float(x.get("amount_rub") or 0) > 0)
+            if units_cnt <= 0:
+                units_cnt = len(items)
+        else:
+            units_cnt = sum(int(x.get("item_qty") or 1) for x in items)
 
         prepay_raw_all = " ".join(x.get("prepay_raw", "") for x in items if x.get("prepay_raw"))
         notes_all = " | ".join(dict.fromkeys(x.get("extra_notes", "") for x in items if x.get("extra_notes")))
@@ -1360,11 +1470,13 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             "client_key": ckey,
             "client_type": ctype,
             "items_count": len(items),
+            "units_count": units_cnt,
             "total_amount": total_amount,
             "total_prepay": total_prepay,
             "prepay_share_pct": prepay_share,
             "payment_channel": p_channel,
             "legal_entity": l_entity,
+            "legal_entity_name": l_entity_name,
             "payment_terms": p_terms,
             "payment_status": p_status,
             "extra_notes": notes_all,
@@ -1390,9 +1502,9 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
             delivery_mode, street_norm, district,
             amount_rub, prepay_rub,
             amount_formula, client_key, order_key,
-            payment_channel, legal_entity, payment_terms, payment_status,
-            prepay_raw, extra_notes
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            payment_channel, legal_entity, legal_entity_name, payment_terms, payment_status,
+            prepay_raw, extra_notes, item_qty
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         raw_to_insert,
     )
@@ -1425,16 +1537,16 @@ def run_etl(source_dir: Path = DEFAULT_SOURCE_DIR, db_path: Path = DEFAULT_DB_PA
         INSERT INTO orders (
             order_key, source_year, order_date, ready_date, order_month, lead_time_days,
             contract_norm, client_id, client_type, items_count, total_amount, total_prepay, prepay_share_pct,
-            payment_channel, legal_entity, payment_terms, payment_status, extra_notes, is_manual_override
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            payment_channel, legal_entity, legal_entity_name, payment_terms, payment_status, extra_notes, is_manual_override, units_count
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         [
             (
                 o["order_key"], o["source_year"], o["order_date"], o["ready_date"], o["order_month"],
                 o["lead_time_days"], o["contract_norm"], client_id_map[o["client_key"]], o["client_type"],
                 o["items_count"], o["total_amount"], o["total_prepay"], o["prepay_share_pct"],
-                o["payment_channel"], o["legal_entity"], o["payment_terms"], o["payment_status"],
-                o["extra_notes"], o["is_manual_override"],
+                o["payment_channel"], o["legal_entity"], o["legal_entity_name"], o["payment_terms"], o["payment_status"],
+                o["extra_notes"], o["is_manual_override"], o["units_count"],
             )
             for o in built_orders
         ],

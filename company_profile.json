@@ -5,12 +5,16 @@
   "region": "Вологодская область",
   "currency": "RUB",
   "currency_symbol": "₽",
-  "app_version": "4.1.0-2024-channels",
+  "app_version": "4.2.0-2025-ready",
   "tax_reference": {
     "ip_rate_pct": 5.0,
     "ooo_rate_pct": 22.0,
-    "usn_vat_threshold_rub": 60000000,
-    "note": "Справочные расчётные ставки (ИП ~5%, ООО ~22% НДС/ОСНО) для управленческого сравнения. Не заменяют бухгалтерский расчёт в 1С."
+    "usn_vat_threshold_rub": 20000000,
+    "legal_entities_directory": {
+      "ИП": ["ИП Белоярова Т.Ю."],
+      "ООО": ["ООО БелТа (до 2025)", "ООО ГордСавер (с 2025)"]
+    },
+    "note": "Справочные расчётные ставки РФ (ИП УСН ~5%, ООО ОСНО/НДС ~22%, порог освобождения от НДС на УСН 20 млн ₽). Не заменяют бухгалтерский расчёт в 1С."
   },
   "auth_mode": "roles",
   "supported_auth_modes": ["roles", "open_office", "personal_accounts"],

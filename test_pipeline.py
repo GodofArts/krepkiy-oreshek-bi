@@ -661,6 +661,76 @@ def test_2024_channels_swapped_headers_sasha_cashbox_and_reserved_layer(tmp_path
     assert by_num_rebuilt["2686"]["effective_status"] == "voided"
 
 
+def test_2025_multipliers_balance_col_entity_names_and_comparable_yoy(tmp_path: Path) -> None:
+    """Проверяет особенности 2025: колонка 'остаток', 'Наименование предприятия', 'a*b' + units_count, одинаковые строки с предоплатой, ООО ГордСавер / ИП Белоярова, порог 20 млн."""
+    src_dir = tmp_path / "excels_2025"
+    src_dir.mkdir()
+
+    # Минимальный полный 2024 (НАЛ + БЕЗНАЛ) для проверки is_comparable_yoy = 1 в 2025
+    wb24c = Workbook()
+    ws24c = wb24c.active
+    ws24c.append(["Дата Заказа", "Дата готовности", "№ договора", "Ф.И.О. заказчика", "Адрес установки", "Толщина двери", "№ контактного телефона", "Размер двери", "Наружная отделка", "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл"])
+    for m in range(1, 13):
+        ws24c.append([datetime(2024, m, 5), datetime(2024, m, 20), 2600 + m, f"Клиент24 {m}", "ул. Ленина 1", "д=80", f"892100100{m:02d}", "960*2050", "RAL 8017", "МДФ", "Кале", 50000, 25000])
+    wb24c.save(src_dir / "clients_cash_2024.xlsx")
+
+    wb24cl = Workbook()
+    ws24cl = wb24cl.active
+    ws24cl.append(["Дата заказа", "Дата готовности", "№ счета", "Ф.И.О. заказчика", "Адрес установки", "Толщина двери", "Размеры", "№ контактного телефона", "Наружная отделка", "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл"])
+    for m in range(2, 13):
+        ws24cl.append([datetime(2024, m, 10), datetime(2024, m, 25), f"{m} от ООО", "ООО Клиент24", "без уст", "д=60", "960*2050", f"892100200{m:02d}", "RAL 7040", "RAL 7040", "Меттем", 100000, 100000])
+    wb24cl.save(src_dir / "clients_cashless_2024.xlsx")
+
+    # 2025 НАЛ с колонкой 14 'остаток' (не должна считываться как сдвинутая сумма!) + многострочный договор без повтора даты/номера
+    wb25c = Workbook()
+    ws25c = wb25c.active
+    ws25c.append(["Дата Заказа", "Дата готовности", "№ договора", "Ф.И.О. заказчика", "Адрес установки", "Толщина двери", "№ контактного телефона", "Размер двери", "Наружная отделка", "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предоплата", "остаток"])
+    for m in range(1, 13):
+        ws25c.append([datetime(2025, m, 5), datetime(2025, m, 20), 2734 + m, f"Клиент25 {m}", "пр. Победы 2", "д=80", f"892100300{m:02d}", "960*2050", "RAL 8019", "МДФ", "Кале", 40000, 20000, 20000])
+    # Строка без суммы, но с колонкой 'остаток' = 15000 -> НЕ должна восстановить 15000 как сумму!
+    ws25c.append([datetime(2025, 7, 21), datetime(2025, 8, 10), 2779, "Пустая Сумма", "ул. Ленина 3", "д=60", "89219991122", "900*2050", "RAL 8017", "МДФ", "Кале", None, None, 15000])
+    wb25c.save(src_dir / "clients_cash_2025.xlsx")
+
+    # 2025 БЕЗНАЛ: 'Наименование предприятия', 2 одинаковые двери с предоплатой, '86200*12' + дочерняя строка-спецификация, '42360*2' продолжение, 'ГордСавер' без ООО
+    wb25cl = Workbook()
+    ws25cl = wb25cl.active
+    ws25cl.append(["Дата заказа", "Дата готовности", "№ счета", "Наименование предприятия", "Адрес установки", "Толщина двери", "Размеры", "№ контактного телефона", "Наружная отделка", "Внутренняя отделка", "Конфигурация замков", "Сумма заказа", "предопл"])
+    ws25cl.append([datetime(2025, 2, 10), datetime(2025, 2, 28), "11 от ИП Белоярова Т.Ю.", "ООО Заказчик1", "без уст", "д=60", "900*2100 левая", "89215551111", "RAL 9006", "RAL 9006", "противопожарный", 49040, 49040])
+    ws25cl.append([datetime(2025, 2, 10), datetime(2025, 2, 28), "11 от ИП Белоярова Т.Ю.", "ООО Заказчик1", "без уст", "д=60", "900*2100 левая", "89215551111", "RAL 9006", "RAL 9006", "противопожарный", 49040, 49040])
+    ws25cl.append([datetime(2025, 11, 12), datetime(2025, 12, 20), "86 от ИП Белояровой Т.Ю.", "ООО Заказчик2", "без уст", "д=60", "1270*2410", "89215552222", "RAL 8017", "RAL 8017", "скоба", "86200*12", 530000])
+    ws25cl.append([None, None, None, None, None, "д=60", "1310*2390", None, "RAL 8017", "RAL 8017", None, None, None])
+    ws25cl.append([None, None, None, None, None, None, None, None, None, None, None, "42360*2", None])
+    ws25cl.append([datetime(2025, 6, 5), datetime(2025, 6, 25), "57 ГордСавер", "ООО Заказчик3", "без уст", "д=60", "980*2080", "89215553333", "RAL 7040", "RAL 7040", "Меттем", 100000, "долг"])
+    wb25cl.save(src_dir / "clients_cashless_2025.xlsx")
+
+    db_path = tmp_path / "test_2025.db"
+    stats = etl.run_etl(src_dir, db_path)
+    assert stats["reconciliation_variance"] == 0.0
+
+    ov = dashboard.get_overview_payload(db_path)
+    y25 = [r for r in ov["yearly"] if r["year"] == 2025][0]
+    assert y25["data_scope"] == "cash_and_cashless"
+    assert y25["is_comparable_yoy"] == 1
+    # НАЛ 2025 = 12 * 40000 = 480000 (15000 из 'остаток' НЕ попали в выручку!)
+    assert y25["cash_revenue"] == 480000.0
+    # БЕЗНАЛ 2025 = 49040*2 + 86200*12 + 42360*2 + 100000 = 98080 + 1034400 + 84720 + 100000 = 1317200
+    assert y25["cashless_revenue"] == 1317200.0
+
+    ec25 = [r for r in ov["entity_channel"] if r["year"] == 2025]
+    ip_cl = [r for r in ec25 if r["payment_channel"] == "cashless" and r["legal_entity"] == "ИП"][0]
+    assert ip_cl["units_count"] == 16  # 2 + 12 + 2 (пустая строка-спецификация не удвоила штуки!)
+    assert ip_cl["usn_threshold_rub"] == 20000000.0
+    ooo_cl = [r for r in ec25 if r["payment_channel"] == "cashless" and r["legal_entity"] == "ООО"][0]
+    assert ooo_cl["gross_revenue"] == 100000.0
+    assert "ООО ГордСавер" in ooo_cl["entity_names"]
+
+    # Долг 2025 помечен historical_closed
+    debt25 = [r for r in ov["payment_terms"] if r["year"] == 2025 and r["payment_terms"] == "postpay_debt"][0]
+    assert debt25["payment_status"] == "historical_closed"
+    assert debt25["total_revenue"] == 100000.0
+
+
+
 
 
 

@@ -1528,6 +1528,8 @@
       payment_channel: { label: "Канал", type: "text" },
       channel_label: { label: "Канал оплаты", type: "text" },
       legal_entity: { label: "Наше юрлицо", type: "text" },
+      entity_names: { label: "Юрлица группы", type: "text" },
+      units_count: { label: "Штук (с множ.)", type: "int" },
       gross_revenue: { label: "Валовая выручка", type: "rub" },
       est_tax_rate_pct: { label: "Ставка налога*", type: "pct" },
       est_tax_rub: { label: "Оценка налога*", type: "rub" },
@@ -2392,19 +2394,19 @@
           const ipSum = yRows.filter((r) => r.legal_entity === "ИП").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
           const oooSum = yRows.filter((r) => r.legal_entity === "ООО").reduce((s, r) => s + Number(r.gross_revenue || 0), 0);
           const tot = cashSum + cashlessSum || 1;
-          const ipThr = Number(taxRef.usn_vat_threshold_rub || 60000000);
+          const ipThr = Number(taxRef.usn_vat_threshold_rub || 20000000);
           const ipThrPct = ipThr > 0 ? (100 * ipSum / ipThr) : 0;
           fGrid.innerHTML = [
             `<div class="factoid"><div class="factoid-label">НАЛ ${targetYear} (вкл. в кассу)</div><div class="factoid-val">${fmtRub(cashSum)}</div><div class="factoid-sub">${fmtPct(100 * cashSum / tot)} · из них в кассу (Саша): ${fmtRub(cashboxSum)}</div></div>`,
             `<div class="factoid"><div class="factoid-label">БЕЗНАЛ ${targetYear}</div><div class="factoid-val">${fmtRub(cashlessSum)}</div><div class="factoid-sub">${fmtPct(100 * cashlessSum / tot)} всей выручки ${targetYear}</div></div>`,
-            `<div class="factoid"><div class="factoid-label">ИП ${targetYear} (ставка ~${taxRef.ip_rate_pct ?? 5}%)</div><div class="factoid-val">${fmtRub(ipSum)}</div><div class="factoid-sub">${fmtPct(ipThrPct)} от порога УСН ${fmtMln(ipThr)}</div></div>`,
+            `<div class="factoid"><div class="factoid-label">ИП ${targetYear} (ставка ~${taxRef.ip_rate_pct ?? 5}%)</div><div class="factoid-val">${fmtRub(ipSum)}</div><div class="factoid-sub">${fmtPct(ipThrPct)} от порога НДС УСН ${fmtMln(ipThr)}</div></div>`,
             `<div class="factoid"><div class="factoid-label">ООО ${targetYear} (ставка ~${taxRef.ooo_rate_pct ?? 22}%)</div><div class="factoid-val">${fmtRub(oooSum)}</div><div class="factoid-sub">Справочно после налога: ${fmtRub(oooSum * (1 - Number(taxRef.ooo_rate_pct ?? 22) / 100))}</div></div>`,
           ].join("");
         } else {
           fGrid.innerHTML = "";
         }
       }
-      const ecCols = ["year", "channel_label", "legal_entity", "client_type", "orders_count", "items_count", "gross_revenue", "avg_order_check", "est_tax_rate_pct", "est_net_after_tax"];
+      const ecCols = ["year", "channel_label", "legal_entity", "entity_names", "client_type", "orders_count", "units_count", "gross_revenue", "avg_order_check", "est_tax_rate_pct", "est_net_after_tax"];
       renderTable("tbl-entity-channel", ecRows.filter((r) => r.payment_channel !== "legacy_mixed").length ? ecRows.filter((r) => r.payment_channel !== "legacy_mixed") : ecRows, ecCols);
       const ptCols = ["year", "payment_channel", "terms_label", "status_label", "orders_count", "items_count", "total_revenue", "total_prepay", "share_of_year_revenue_pct"];
       renderTable("tbl-payment-terms", ptRows.filter((r) => Number(r.year) >= 2024).length ? ptRows.filter((r) => Number(r.year) >= 2024) : ptRows.slice(0, 20), ptCols);

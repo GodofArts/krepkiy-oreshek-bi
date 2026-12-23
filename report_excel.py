@@ -24,7 +24,7 @@ DEFAULT_REPORT_PATH = PROJECT_DIR / "output" / "krepkiy_oreshek_analytics.xlsx"
 
 SHEETS = [
     ("Годовая сводка", "SELECT * FROM v_yearly_kpi"),
-    ("Каналы и ИП-ООО", "SELECT year, channel_label, legal_entity, client_type, orders_count, items_count, unique_clients, gross_revenue, avg_order_check, total_prepay, est_tax_rate_pct, est_tax_rub, est_net_after_tax FROM v_entity_channel_kpi"),
+    ("Каналы и ИП-ООО", "SELECT year, channel_label, legal_entity, entity_names, client_type, orders_count, items_count, units_count, unique_clients, gross_revenue, avg_order_check, total_prepay, est_tax_rate_pct, est_tax_rub, est_net_after_tax FROM v_entity_channel_kpi"),
     ("Условия оплаты", "SELECT year, payment_channel, terms_label, status_label, orders_count, items_count, total_revenue, total_prepay, share_of_year_revenue_pct FROM v_payment_terms_summary"),
     ("Резерв договоров", "SELECT year, payment_channel, contract_num, reason_label, status_label, order_date, override_amount, note, updated_at FROM v_reserved_contracts"),
     ("Помесячно", "SELECT * FROM v_monthly_kpi"),
@@ -120,6 +120,8 @@ COL_SPEC: dict[str, tuple[str, str]] = {
     "payment_channel": ("Канал", "text"),
     "channel_label": ("Канал оплаты", "text"),
     "legal_entity": ("Наше юрлицо", "text"),
+    "entity_names": ("Юрлица группы", "text"),
+    "units_count": ("Штук (с множ.)", "int"),
     "gross_revenue": ("Валовая выручка", "rub"),
     "est_tax_rate_pct": ("Ставка налога*", "pct_raw"),
     "est_tax_rub": ("Оценка налога*", "rub"),
@@ -141,7 +143,7 @@ TOTAL_SUM_COLS: dict[str, set[str]] = {
         "orders_count", "b2b_orders", "b2c_orders", "total_revenue", "duplicate_revenue_excluded",
         "cash_revenue", "direct_cashbox_revenue", "cashless_revenue",
     },
-    "Каналы и ИП-ООО": {"orders_count", "items_count", "gross_revenue", "total_prepay", "est_tax_rub", "est_net_after_tax"},
+    "Каналы и ИП-ООО": {"orders_count", "items_count", "units_count", "gross_revenue", "total_prepay", "est_tax_rub", "est_net_after_tax"},
     "Условия оплаты": {"orders_count", "items_count", "total_revenue", "total_prepay"},
     "Предоплата": {"total_orders", "orders_with_prepay", "total_revenue", "revenue_with_prepay", "total_prepay", "prepay_gt_order_anomalies"},
     "Клиенты B2C-B2B": {"unique_clients", "repeat_clients", "total_orders", "total_revenue"},
